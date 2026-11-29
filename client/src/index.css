@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-display: ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --color-brand-50: #fff1e9;
+  --color-brand-100: #ffe1d1;
+  --color-brand-200: #ffc3a4;
+  --color-brand-300: #ff9b70;
+  --color-brand-400: #fa754a;
+  --color-brand-500: #ed5934;
+  --color-brand-600: #d94322;
+  --color-brand-700: #b6331a;
+  --color-brand-800: #922c1c;
+  --color-brand-900: #78291d;
+  --color-brand-950: #411109;
+  --color-accent-100: #e0f2e9;
+  --color-accent-400: #64a982;
+  --color-accent-500: #37865b;
+  --color-accent-600: #286c47;
+  --color-surface: #fffefa;
+  --color-surface-muted: #f6f5f0;
+  --color-ink: #20251f;
+  --color-ink-muted: #666b63;
+  --color-ink-faint: #969990;
+  --color-line: #e9e8e1;
+  --spacing-gutter: 1.5rem;
+  --spacing-section: 5rem;
+  --radius-card: 1.1rem;
+  --shadow-card: 0 2px 8px rgb(32 37 31 / .04), 0 12px 30px rgb(32 37 31 / .035);
+  --shadow-pop: 0 8px 24px rgb(32 37 31 / .09), 0 24px 50px rgb(32 37 31 / .08);
+}
+
+@layer base {
+  /* overflow-x: clip stops any single wide element from letting the whole
+     page scroll sideways on phones; individual tables keep their own scroll. */
+  /* scrollbar-gutter: stable keeps the vertical scrollbar from changing the
+     layout width when content grows/shrinks (stops breakpoint flip-flop). */
+  html { scroll-behavior: smooth; overflow-x: clip; scrollbar-gutter: stable; }
+  /* break-word keeps long URLs/emails from pushing layout wider than the screen. */
+  body { @apply bg-surface-muted font-sans text-ink antialiased; overflow-wrap: anywhere; }
+  /* Flex/grid shells must be allowed to shrink below their content's intrinsic
+     width, otherwise one wide child stretches the whole page past the viewport. */
+  #root, main, .page-wrap { width: 100%; min-width: 0; }
+  img, video, canvas, svg { max-width: 100%; }
+  input, select, textarea, button { max-width: 100%; }
+  table { max-width: 100%; }
+  h1, h2, h3 { @apply font-display; }
+  ::selection { @apply bg-brand-200 text-brand-950; }
+  :focus-visible { outline: 3px solid rgb(237 89 52 / .45); outline-offset: 3px; }
+}
+
+@layer components {
+  .page-wrap { @apply mx-auto w-full max-w-7xl px-gutter; }
+  .eyebrow { @apply text-xs font-bold uppercase tracking-[.18em] text-brand-700; }
+}

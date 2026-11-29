@@ -1,0 +1,428 @@
+{
+  "info": {
+    "name": "SaaS Scout — User Features",
+    "description": "Favorites (add/remove/list), my-submissions and profile update test suite.\n\nHOW TO RUN\n1. Start the API: npm run dev:server (from the repo root).\n2. Import this collection into Postman.\n3. Run the requests top-to-bottom, each ONCE, in order (or use Collection Runner). Tokens, ids and your original profile name are captured automatically.\n\nTEST ACCOUNTS (present in the demo database)\n- demo.user@example.com / qSCj_fMMXInQV3GE\n- demo.second@example.com / w0gbkFcYterA-WFr\n\nNOTES\n- The suite cleans up after itself: both bookmarks removed, profile restored to its original name/avatar, submitted tool deleted (its queue row goes with it).\n- Red status badges on 06/18/19/21/26/31/32/33 are EXPECTED passes (409/404/400/401). Judge by the Test Results tab.\n- RATE LIMITS per 15 min/IP: auth 10 (suite uses 2), favorite writes 30 (suite uses 10), profile writes 15 (suite uses 4), submissions 10 (suite uses 1). Re-running twice inside 15 minutes can hit 429 — restart the dev server to reset counters.\n- Access tokens live 15 minutes: if a request returns 401 'Access token expired' after a long pause, re-send 01 and 02 then continue.\n- Neon free tier sleeps when idle: a 500 mentioning \"Can't reach database server\" after a pause is a cold start — just resend the request once.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "userEmail", "value": "demo.user@example.com" },
+    { "key": "userPassword", "value": "qSCj_fMMXInQV3GE" },
+    { "key": "otherEmail", "value": "demo.second@example.com" },
+    { "key": "otherPassword", "value": "w0gbkFcYterA-WFr" },
+    { "key": "accessToken", "value": "" },
+    { "key": "otherAccessToken", "value": "" },
+    { "key": "originalName", "value": "" },
+    { "key": "pageOneIds", "value": "" },
+    { "key": "submittedToolId", "value": "" },
+    { "key": "submittedSlug", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01 Login user",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('login: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.collectionVariables.set('accessToken', data.accessToken);",
+        "pm.collectionVariables.set('originalName', data.user.name);"
+      ] } }]
+    },
+    {
+      "name": "02 Login second user",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{otherEmail}}\",\n  \"password\": \"{{otherPassword}}\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('login: 200', () => pm.response.to.have.status(200));",
+        "pm.collectionVariables.set('otherAccessToken', pm.response.json().data.accessToken);"
+      ] } }]
+    },
+    {
+      "name": "03 Favorites baseline (empty)",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/favorites", "host": ["{{baseUrl}}"], "path": ["users", "me", "favorites"] },
+        "description": "No bookmarks yet: empty list, total 0."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('empty baseline', () => { pm.expect(data.favorites).to.have.lengthOf(0); pm.expect(data.pagination.total).to.eql(0); });"
+      ] } }]
+    },
+    {
+      "name": "04 Submissions baseline (empty)",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/submissions", "host": ["{{baseUrl}}"], "path": ["users", "me", "submissions"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "pm.test('empty baseline', () => pm.expect(pm.response.json().data.pagination.total).to.eql(0));"
+      ] } }]
+    },
+    {
+      "name": "05 Favorite Figma",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/figma/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "favorite"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('add: 201', () => pm.response.to.have.status(201));",
+        "const data = pm.response.json().data;",
+        "pm.test('favorited true with tool card', () => { pm.expect(data.favorited).to.eql(true); pm.expect(data.favorite.tool.slug).to.eql('figma'); pm.expect(data.favorite.tool.name).to.be.a('string'); });"
+      ] } }]
+    },
+    {
+      "name": "06 Duplicate favorite is 409",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/figma/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "favorite"] },
+        "description": "One bookmark per user per tool — the DB unique constraint surfaces as 409."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('duplicate: 409', () => pm.response.to.have.status(409));"
+      ] } }]
+    },
+    {
+      "name": "07 Favorites list shows Figma",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/favorites", "host": ["{{baseUrl}}"], "path": ["users", "me", "favorites"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('1 bookmark, figma', () => { pm.expect(data.pagination.total).to.eql(1); pm.expect(data.favorites[0].tool.slug).to.eql('figma'); });"
+      ] } }]
+    },
+    {
+      "name": "08 Favorite Notion",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/notion/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "notion", "favorite"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('add: 201', () => pm.response.to.have.status(201));"
+      ] } }]
+    },
+    {
+      "name": "09 Favorites page 1 (limit 1)",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/favorites?limit=1&page=1", "host": ["{{baseUrl}}"], "path": ["users", "me", "favorites"], "query": [{ "key": "limit", "value": "1" }, { "key": "page", "value": "1" }] },
+        "description": "Newest first: Notion (added last) leads page 1."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('page 1: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('1 of 2, newest first', () => { pm.expect(data.favorites).to.have.lengthOf(1); pm.expect(data.pagination.total).to.eql(2); pm.expect(data.favorites[0].tool.slug).to.eql('notion'); });",
+        "pm.collectionVariables.set('pageOneIds', JSON.stringify(data.favorites.map(f => f.id)));"
+      ] } }]
+    },
+    {
+      "name": "10 Favorites page 2 disjoint",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/favorites?limit=1&page=2", "host": ["{{baseUrl}}"], "path": ["users", "me", "favorites"], "query": [{ "key": "limit", "value": "1" }, { "key": "page", "value": "2" }] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('page 2: 200', () => pm.response.to.have.status(200));",
+        "const pageOne = JSON.parse(pm.collectionVariables.get('pageOneIds') || '[]');",
+        "const favorites = pm.response.json().data.favorites;",
+        "pm.test('remainder figma, no overlap', () => { pm.expect(favorites).to.have.lengthOf(1); pm.expect(favorites[0].tool.slug).to.eql('figma'); favorites.forEach(f => pm.expect(pageOne).to.not.include(f.id)); });"
+      ] } }]
+    },
+    {
+      "name": "11 Unfavorite Notion",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/notion/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "notion", "favorite"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('remove: 200', () => pm.response.to.have.status(200));",
+        "pm.test('favorited false', () => pm.expect(pm.response.json().data.favorited).to.eql(false));"
+      ] } }]
+    },
+    {
+      "name": "12 Favorites list back to 1",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/favorites", "host": ["{{baseUrl}}"], "path": ["users", "me", "favorites"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('only figma left', () => { pm.expect(data.pagination.total).to.eql(1); pm.expect(data.favorites[0].tool.slug).to.eql('figma'); });"
+      ] } }]
+    },
+    {
+      "name": "13 Second user favorites Figma too",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{otherAccessToken}}", "type": "string" }] },
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/figma/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "favorite"] },
+        "description": "Bookmarks are per-user: the same tool can be favorited by both accounts."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('add: 201', () => pm.response.to.have.status(201));"
+      ] } }]
+    },
+    {
+      "name": "14 Second user's list = 1",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{otherAccessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/favorites", "host": ["{{baseUrl}}"], "path": ["users", "me", "favorites"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "pm.test('own bookmark only', () => pm.expect(pm.response.json().data.pagination.total).to.eql(1));"
+      ] } }]
+    },
+    {
+      "name": "15 Second user unfavorites Figma",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{otherAccessToken}}", "type": "string" }] },
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/figma/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "favorite"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('remove: 200', () => pm.response.to.have.status(200));"
+      ] } }]
+    },
+    {
+      "name": "16 User unfavorites Figma",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/figma/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "favorite"] },
+        "description": "The second user's removal did not touch this bookmark — it is still here to remove."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('remove: 200', () => pm.response.to.have.status(200));"
+      ] } }]
+    },
+    {
+      "name": "17 Favorites empty again",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/favorites", "host": ["{{baseUrl}}"], "path": ["users", "me", "favorites"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "pm.test('total 0', () => pm.expect(pm.response.json().data.pagination.total).to.eql(0));"
+      ] } }]
+    },
+    {
+      "name": "18 Unfavorite again is 404",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/notion/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "notion", "favorite"] },
+        "description": "Removing a bookmark that isn't there is a 404, not a silent success."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('missing favorite: 404', () => pm.response.to.have.status(404));"
+      ] } }]
+    },
+    {
+      "name": "19 Favorite unknown tool is 404",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/does-not-exist/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "does-not-exist", "favorite"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('unknown tool: 404', () => pm.response.to.have.status(404));"
+      ] } }]
+    },
+    {
+      "name": "20 Submit a tool",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools", "host": ["{{baseUrl}}"], "path": ["tools"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"User Features Demo Tool\",\n  \"tagline\": \"A temporary submission for the user-features suite\",\n  \"description\": \"Submitted from this collection to prove my-submissions. Deleted at the end of the run.\",\n  \"websiteUrl\": \"https://user-features-demo.example.com\",\n  \"categorySlug\": \"developer-tools\",\n  \"tags\": [\"api\", \"testing\"],\n  \"pricingModel\": \"PAID\",\n  \"startingPrice\": 9.99,\n  \"freeTrial\": true\n}" },
+        "description": "Creates the Tool in PENDING plus its moderation-queue Submission row."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('submit: 201', () => pm.response.to.have.status(201));",
+        "const tool = pm.response.json().data.tool;",
+        "pm.test('starts as PENDING', () => pm.expect(tool.status).to.eql('PENDING'));",
+        "pm.collectionVariables.set('submittedToolId', tool.id);",
+        "pm.collectionVariables.set('submittedSlug', tool.slug);"
+      ] } }]
+    },
+    {
+      "name": "21 Favorite own pending tool is 404",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/{{submittedSlug}}/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "{{submittedSlug}}", "favorite"] },
+        "description": "Bookmarks only exist on APPROVED tools — even your own pending one."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('pending tool: 404', () => pm.response.to.have.status(404));"
+      ] } }]
+    },
+    {
+      "name": "22 My submissions shows the queue row",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/submissions", "host": ["{{baseUrl}}"], "path": ["users", "me", "submissions"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('1 PENDING entry linked to the tool', () => { pm.expect(data.pagination.total).to.eql(1); pm.expect(data.submissions[0].status).to.eql('PENDING'); pm.expect(data.submissions[0].createdTool.slug).to.eql(pm.collectionVariables.get('submittedSlug')); pm.expect(data.submissions[0].category.slug).to.eql('developer-tools'); });"
+      ] } }]
+    },
+    {
+      "name": "23 Second user sees none of mine",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{otherAccessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/submissions", "host": ["{{baseUrl}}"], "path": ["users", "me", "submissions"] },
+        "description": "The list is scoped to the caller — no path id to tamper with."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "pm.test('empty for the other account', () => pm.expect(pm.response.json().data.pagination.total).to.eql(0));"
+      ] } }]
+    },
+    {
+      "name": "24 Update profile name",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users/me", "host": ["{{baseUrl}}"], "path": ["users", "me"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"User Features Demo\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('update: 200', () => pm.response.to.have.status(200));",
+        "pm.test('name changed', () => pm.expect(pm.response.json().data.user.name).to.eql('User Features Demo'));"
+      ] } }]
+    },
+    {
+      "name": "25 Update profile avatar",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users/me", "host": ["{{baseUrl}}"], "path": ["users", "me"] },
+        "body": { "mode": "raw", "raw": "{\n  \"avatarUrl\": \"https://example.com/postman-avatar.png\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('update: 200', () => pm.response.to.have.status(200));",
+        "pm.test('avatar set', () => pm.expect(pm.response.json().data.user.avatarUrl).to.eql('https://example.com/postman-avatar.png'));"
+      ] } }]
+    },
+    {
+      "name": "26 Empty profile update is 400",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users/me", "host": ["{{baseUrl}}"], "path": ["users", "me"] },
+        "body": { "mode": "raw", "raw": "{}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('empty patch: 400', () => pm.response.to.have.status(400));"
+      ] } }]
+    },
+    {
+      "name": "27 /auth/me reflects the updates",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/auth/me", "host": ["{{baseUrl}}"], "path": ["auth", "me"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('me: 200', () => pm.response.to.have.status(200));",
+        "const user = pm.response.json().data.user;",
+        "pm.test('name and avatar persisted', () => { pm.expect(user.name).to.eql('User Features Demo'); pm.expect(user.avatarUrl).to.eql('https://example.com/postman-avatar.png'); });"
+      ] } }]
+    },
+    {
+      "name": "28 Restore original profile",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users/me", "host": ["{{baseUrl}}"], "path": ["users", "me"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{originalName}}\",\n  \"avatarUrl\": null\n}" },
+        "description": "Self-cleaning: name back to what request 01 captured, avatar cleared."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('restore: 200', () => pm.response.to.have.status(200));",
+        "const user = pm.response.json().data.user;",
+        "pm.test('original name, null avatar', () => { pm.expect(user.name).to.eql(pm.collectionVariables.get('originalName')); pm.expect(user.avatarUrl).to.eql(null); });"
+      ] } }]
+    },
+    {
+      "name": "29 Delete the submitted tool",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/{{submittedToolId}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{submittedToolId}}"] },
+        "description": "Owner delete removes the tool AND its moderation-queue row."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('delete: 200', () => pm.response.to.have.status(200));"
+      ] } }]
+    },
+    {
+      "name": "30 Submissions empty again",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/submissions", "host": ["{{baseUrl}}"], "path": ["users", "me", "submissions"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "pm.test('queue row gone with the tool', () => pm.expect(pm.response.json().data.pagination.total).to.eql(0));"
+      ] } }]
+    },
+    {
+      "name": "31 Anonymous favorite is 401",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/figma/favorite", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "favorite"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('anonymous: 401', () => pm.response.to.have.status(401));"
+      ] } }]
+    },
+    {
+      "name": "32 Anonymous favorites list is 401",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/favorites", "host": ["{{baseUrl}}"], "path": ["users", "me", "favorites"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('anonymous: 401', () => pm.response.to.have.status(401));"
+      ] } }]
+    },
+    {
+      "name": "33 Anonymous profile update is 401",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/users/me", "host": ["{{baseUrl}}"], "path": ["users", "me"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"No Token\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('anonymous: 401', () => pm.response.to.have.status(401));"
+      ] } }]
+    }
+  ]
+}

@@ -1,0 +1,248 @@
+// Prisma schema — SaaS Scout
+// Full catalog data model (users, categories, tags, tools,
+// reviews, favorites, submissions, alternatives).
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  // Plain-JS ESM project: Node >= 22.6 strips types natively, so generated
+  // imports must point at the real .ts files (not the .js ESM convention).
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+  // Connection URLs live in prisma.config.ts (Prisma 7): the CLI uses
+  // DIRECT_URL there; runtime queries use the pooled DATABASE_URL via
+  // the @prisma/adapter-pg driver adapter in src/db/prisma.js.
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum PricingModel {
+  FREE
+  FREEMIUM
+  PAID
+}
+
+enum ToolStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ---------------------------------------------------------------------------
+// Users (owned by the auth module; kept here for relations)
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(USER)
+  avatarUrl    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  reviews             Review[]
+  favorites           Favorite[]
+  submissions         Submission[]
+  submittedTools      Tool[]       @relation("ToolSubmittedBy")
+  reviewedSubmissions Submission[] @relation("SubmissionReviewedBy")
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+}
+
+// Refresh tokens. The raw JWT is never stored — only its SHA-256
+// hash. Each refresh rotates the row (revokedAt + replacedById); reuse of a
+// revoked token revokes the whole user session family.
+model RefreshToken {
+  id           String    @id @default(cuid())
+  tokenHash    String    @unique
+  userId       String
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  replacedById String?   @unique
+  createdAt    DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// Password-reset tokens. Like refresh tokens, only the SHA-256 hash of the
+// emailed token is stored. Single-use (usedAt), short-lived (expiresAt is
+// set to +1 hour by the service); requesting a new link consumes older ones.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------------------
+// Catalog taxonomy
+// ---------------------------------------------------------------------------
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  icon        String?
+  // Optional category tile image (Cloudinary); the SPA prefers it over the glyph.
+  imageUrl    String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  tools       Tool[]
+  submissions Submission[]
+
+  @@index([sortOrder])
+}
+
+model Tag {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  createdAt DateTime @default(now())
+
+  tools Tool[]
+}
+
+// ---------------------------------------------------------------------------
+// Tools
+// ---------------------------------------------------------------------------
+
+model Tool {
+  id            String       @id @default(cuid())
+  name          String
+  slug          String       @unique
+  tagline       String
+  description   String
+  websiteUrl    String
+  logoUrl       String?
+  // Cloudinary screenshot URLs, max 5 enforced at the API layer.
+  screenshots   String[]     @default([])
+  pricingModel  PricingModel @default(FREEMIUM)
+  startingPrice Decimal?     @db.Decimal(10, 2)
+  freeTrial     Boolean      @default(false)
+  status        ToolStatus   @default(PENDING)
+  // Denormalized rating aggregates, recomputed when reviews change.
+  avgRating     Float        @default(0)
+  reviewCount   Int          @default(0)
+  viewCount     Int          @default(0)
+  // Outbound website clicks — feeds trending alongside viewCount.
+  clickCount    Int          @default(0)
+  categoryId    String
+  submittedById String?
+  approvedAt    DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  category     Category   @relation(fields: [categoryId], references: [id])
+  submittedBy  User?      @relation("ToolSubmittedBy", fields: [submittedById], references: [id])
+  tags         Tag[]
+  reviews      Review[]
+  favorites    Favorite[]
+  submission   Submission?
+  // Self-referential many-to-many: "tools like this one".
+  alternatives Tool[]     @relation("ToolAlternatives")
+  alternativeOf Tool[]    @relation("ToolAlternatives")
+
+  @@index([categoryId])
+  @@index([status])
+  @@index([status, categoryId])
+  @@index([avgRating])
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Reviews — one per user per tool
+// ---------------------------------------------------------------------------
+
+model Review {
+  id        String   @id @default(cuid())
+  rating    Int
+  title     String?
+  comment   String
+  userId    String
+  toolId    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tool Tool @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, toolId])
+  @@index([toolId])
+}
+
+// ---------------------------------------------------------------------------
+// Favorites (user bookmarks)
+// ---------------------------------------------------------------------------
+
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String
+  toolId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tool Tool @relation(fields: [toolId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, toolId])
+  @@index([toolId])
+}
+
+// ---------------------------------------------------------------------------
+// Submissions — public "submit a tool" queue, moderated by admins
+// ---------------------------------------------------------------------------
+
+model Submission {
+  id            String           @id @default(cuid())
+  toolName      String
+  websiteUrl    String
+  tagline       String?
+  description   String
+  categoryId    String?
+  status        SubmissionStatus @default(PENDING)
+  adminNote     String?
+  reviewedById  String?
+  reviewedAt    DateTime?
+  // Set when an approved submission is turned into a catalog Tool.
+  createdToolId String?          @unique
+  userId        String
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category    Category? @relation(fields: [categoryId], references: [id])
+  reviewedBy  User?     @relation("SubmissionReviewedBy", fields: [reviewedById], references: [id])
+  createdTool Tool?     @relation(fields: [createdToolId], references: [id])
+
+  @@index([status])
+  @@index([userId])
+}

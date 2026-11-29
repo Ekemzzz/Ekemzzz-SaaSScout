@@ -1,0 +1,17 @@
+{
+  // The built-in package.json schema URL (https://www.schemastore.org/package)
+  // is dead: the www subdomain has no DNS records. Point package.json at the
+  // canonical SchemaStore API host instead (verified reachable, HTTP 200).
+  "json.schemas": [
+    {
+      "fileMatch": ["package.json"],
+      "url": "https://json.schemastore.org/package"
+    }
+  ],
+  // Tailwind v4's @theme / @apply / @layer at-rules are valid but unknown to
+  // the built-in CSS validator, which flags them as warnings. Ignore unknown
+  // at-rules so the editor matches what the Tailwind compiler accepts.
+  "css.lint.unknownAtRules": "ignore",
+  "less.lint.unknownAtRules": "ignore",
+  "scss.lint.unknownAtRules": "ignore"
+}

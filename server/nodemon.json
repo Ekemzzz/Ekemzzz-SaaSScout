@@ -1,0 +1,4 @@
+{
+  "watch": ["src", ".env", "prisma/schema.prisma", "prisma.config.ts"],
+  "ext": "js,json,prisma,ts"
+}

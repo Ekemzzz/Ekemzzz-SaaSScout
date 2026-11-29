@@ -1,0 +1,382 @@
+{
+  "info": {
+    "name": "SaaS Scout — Reviews & Ratings",
+    "description": "Reviews & ratings test suite for the SaaS Scout API: create/update/delete review (one per user per tool), aggregate recompute on every write, paginated review list.\n\nHOW TO RUN\n1. Start the API: npm run dev:server (from the repo root).\n2. Import this collection into Postman.\n3. Run the requests top-to-bottom (or use Collection Runner). Tokens and review ids are captured automatically into collection variables.\n\nTEST ACCOUNTS (present in the demo database)\n- demo.user@example.com / qSCj_fMMXInQV3GE\n- demo.second@example.com / w0gbkFcYterA-WFr\n- demo.admin@example.com / qSCj_fMMXInQV3GE\n\nNOTES\n- Every write response carries data.summary { avgRating, reviewCount } — the tests assert it after EACH add/edit/delete, and the tool detail endpoint must agree.\n- avgRating is rounded to 2 decimals; with no reviews it is 0.\n- The suite cleans up after itself: all three reviews are deleted by request 17, leaving Figma at 0/0.\n- RATE LIMITS: register/login 10 per 15 min/IP (this suite uses 3); review writes 20 per 15 min/IP (this suite uses 16). Re-running within 15 minutes can hit 429 — restart the dev server to reset counters.\n- Neon free tier sleeps when idle: a 500 mentioning \"Can't reach database server\" after a pause is a cold start — just resend the request once.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "userEmail", "value": "demo.user@example.com" },
+    { "key": "userPassword", "value": "qSCj_fMMXInQV3GE" },
+    { "key": "otherEmail", "value": "demo.second@example.com" },
+    { "key": "otherPassword", "value": "w0gbkFcYterA-WFr" },
+    { "key": "adminEmail", "value": "demo.admin@example.com" },
+    { "key": "adminPassword", "value": "qSCj_fMMXInQV3GE" },
+    { "key": "accessToken", "value": "" },
+    { "key": "otherAccessToken", "value": "" },
+    { "key": "adminAccessToken", "value": "" },
+    { "key": "reviewId", "value": "" },
+    { "key": "otherReviewId", "value": "" },
+    { "key": "adminReviewId", "value": "" },
+    { "key": "pageOneIds", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01 Login user",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('login: 200', () => pm.response.to.have.status(200));",
+        "pm.collectionVariables.set('accessToken', pm.response.json().data.accessToken);"
+      ] } }]
+    },
+    {
+      "name": "02 Login second user",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{otherEmail}}\",\n  \"password\": \"{{otherPassword}}\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('login: 200', () => pm.response.to.have.status(200));",
+        "pm.collectionVariables.set('otherAccessToken', pm.response.json().data.accessToken);"
+      ] } }]
+    },
+    {
+      "name": "03 Login admin",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('login: 200', () => pm.response.to.have.status(200));",
+        "pm.collectionVariables.set('adminAccessToken', pm.response.json().data.accessToken);"
+      ] } }]
+    },
+    {
+      "name": "04 Review list baseline (empty)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] },
+        "description": "Figma starts with no reviews: empty list, summary 0/0."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('empty with zero summary', () => { pm.expect(data.reviews).to.have.lengthOf(0); pm.expect(data.summary.avgRating).to.eql(0); pm.expect(data.summary.reviewCount).to.eql(0); });"
+      ] } }]
+    },
+    {
+      "name": "05 Create review (rating 4)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 4,\n  \"title\": \"Great design tool\",\n  \"comment\": \"Figma makes collaboration easy.\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('create: 201', () => pm.response.to.have.status(201));",
+        "const data = pm.response.json().data;",
+        "pm.test('aggregates 4/1', () => { pm.expect(data.summary.avgRating).to.eql(4); pm.expect(data.summary.reviewCount).to.eql(1); });",
+        "pm.test('reviewer name public, no email', () => { pm.expect(data.review.user.name).to.be.a('string'); pm.expect(data.review.user.email).to.be.undefined; });",
+        "pm.collectionVariables.set('reviewId', data.review.id);"
+      ] } }]
+    },
+    {
+      "name": "06 Tool detail shows aggregates",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/figma", "host": ["{{baseUrl}}"], "path": ["tools", "figma"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('detail: 200', () => pm.response.to.have.status(200));",
+        "const tool = pm.response.json().data.tool;",
+        "pm.test('detail agrees 4/1', () => { pm.expect(tool.avgRating).to.eql(4); pm.expect(tool.reviewCount).to.eql(1); });"
+      ] } }]
+    },
+    {
+      "name": "07 Duplicate review is 409",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Trying to review twice.\"\n}" },
+        "description": "One review per user per tool — the DB unique constraint surfaces as 409."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('duplicate: 409', () => pm.response.to.have.status(409));"
+      ] } }]
+    },
+    {
+      "name": "08 Second user review (rating 2)",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{otherAccessToken}}", "type": "string" }] },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 2,\n  \"comment\": \"Too expensive for our small team.\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('create: 201', () => pm.response.to.have.status(201));",
+        "const data = pm.response.json().data;",
+        "pm.test('aggregates 3/2', () => { pm.expect(data.summary.avgRating).to.eql(3); pm.expect(data.summary.reviewCount).to.eql(2); });",
+        "pm.collectionVariables.set('otherReviewId', data.review.id);"
+      ] } }]
+    },
+    {
+      "name": "09 Edit own review (rating 5)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/reviews/{{reviewId}}", "host": ["{{baseUrl}}"], "path": ["reviews", "{{reviewId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 5\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('edit: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('aggregates 3.5/2', () => { pm.expect(data.summary.avgRating).to.eql(3.5); pm.expect(data.summary.reviewCount).to.eql(2); });"
+      ] } }]
+    },
+    {
+      "name": "10 Edit someone else's review is 403",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/reviews/{{otherReviewId}}", "host": ["{{baseUrl}}"], "path": ["reviews", "{{otherReviewId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 1\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('non-owner edit: 403', () => pm.response.to.have.status(403));"
+      ] } }]
+    },
+    {
+      "name": "11 Delete someone else's review is 403",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/reviews/{{otherReviewId}}", "host": ["{{baseUrl}}"], "path": ["reviews", "{{otherReviewId}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('non-owner delete: 403', () => pm.response.to.have.status(403));"
+      ] } }]
+    },
+    {
+      "name": "12 Third review (admin as reviewer, rating 3)",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminAccessToken}}", "type": "string" }] },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 3,\n  \"comment\": \"Solid but the learning curve is real.\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('create: 201', () => pm.response.to.have.status(201));",
+        "const data = pm.response.json().data;",
+        "pm.test('aggregates rounded 3.33/3', () => { pm.expect(data.summary.avgRating).to.eql(3.33); pm.expect(data.summary.reviewCount).to.eql(3); });",
+        "pm.collectionVariables.set('adminReviewId', data.review.id);"
+      ] } }]
+    },
+    {
+      "name": "13 Review list page 1 (limit 2)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews?limit=2&page=1", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"], "query": [{ "key": "limit", "value": "2" }, { "key": "page", "value": "1" }] },
+        "description": "Newest first: the admin review (newest) leads page 1."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('page 1: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('2 of 3, newest first', () => { pm.expect(data.reviews).to.have.lengthOf(2); pm.expect(data.pagination.total).to.eql(3); pm.expect(data.reviews[0].id).to.eql(pm.collectionVariables.get('adminReviewId')); });",
+        "pm.collectionVariables.set('pageOneIds', JSON.stringify(data.reviews.map(r => r.id)));"
+      ] } }]
+    },
+    {
+      "name": "14 Review list page 2 disjoint",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews?limit=2&page=2", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"], "query": [{ "key": "limit", "value": "2" }, { "key": "page", "value": "2" }] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('page 2: 200', () => pm.response.to.have.status(200));",
+        "const pageOne = JSON.parse(pm.collectionVariables.get('pageOneIds') || '[]');",
+        "const reviews = pm.response.json().data.reviews;",
+        "pm.test('remainder, no overlap', () => { pm.expect(reviews).to.have.lengthOf(1); reviews.forEach(r => pm.expect(pageOne).to.not.include(r.id)); });"
+      ] } }]
+    },
+    {
+      "name": "15 Second user deletes own review",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{otherAccessToken}}", "type": "string" }] },
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/reviews/{{otherReviewId}}", "host": ["{{baseUrl}}"], "path": ["reviews", "{{otherReviewId}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('delete: 200', () => pm.response.to.have.status(200));",
+        "const summary = pm.response.json().data.summary;",
+        "pm.test('aggregates 4/2', () => { pm.expect(summary.avgRating).to.eql(4); pm.expect(summary.reviewCount).to.eql(2); });"
+      ] } }]
+    },
+    {
+      "name": "16 User deletes own review",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/reviews/{{reviewId}}", "host": ["{{baseUrl}}"], "path": ["reviews", "{{reviewId}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('delete: 200', () => pm.response.to.have.status(200));",
+        "const summary = pm.response.json().data.summary;",
+        "pm.test('aggregates 3/1', () => { pm.expect(summary.avgRating).to.eql(3); pm.expect(summary.reviewCount).to.eql(1); });"
+      ] } }]
+    },
+    {
+      "name": "17 Admin deletes own review (back to zero)",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{adminAccessToken}}", "type": "string" }] },
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/reviews/{{adminReviewId}}", "host": ["{{baseUrl}}"], "path": ["reviews", "{{adminReviewId}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('delete: 200', () => pm.response.to.have.status(200));",
+        "const summary = pm.response.json().data.summary;",
+        "pm.test('aggregates 0/0', () => { pm.expect(summary.avgRating).to.eql(0); pm.expect(summary.reviewCount).to.eql(0); });"
+      ] } }]
+    },
+    {
+      "name": "18 Tool detail back to zero",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/figma", "host": ["{{baseUrl}}"], "path": ["tools", "figma"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('detail: 200', () => pm.response.to.have.status(200));",
+        "const tool = pm.response.json().data.tool;",
+        "pm.test('detail agrees 0/0', () => { pm.expect(tool.avgRating).to.eql(0); pm.expect(tool.reviewCount).to.eql(0); });"
+      ] } }]
+    },
+    {
+      "name": "19 Review list empty again",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "pm.test('empty again', () => pm.expect(pm.response.json().data.pagination.total).to.eql(0));"
+      ] } }]
+    },
+    {
+      "name": "20 Edit unknown review is 404",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/reviews/does-not-exist", "host": ["{{baseUrl}}"], "path": ["reviews", "does-not-exist"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 5\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('unknown edit: 404', () => pm.response.to.have.status(404));"
+      ] } }]
+    },
+    {
+      "name": "21 Delete unknown review is 404",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/reviews/does-not-exist", "host": ["{{baseUrl}}"], "path": ["reviews", "does-not-exist"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('unknown delete: 404', () => pm.response.to.have.status(404));"
+      ] } }]
+    },
+    {
+      "name": "22 Rating out of range is 400",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 6,\n  \"comment\": \"Rating out of range.\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('rating 6: 400', () => pm.response.to.have.status(400));"
+      ] } }]
+    },
+    {
+      "name": "23 Short comment is 400",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 3,\n  \"comment\": \"short\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('short comment: 400', () => pm.response.to.have.status(400));"
+      ] } }]
+    },
+    {
+      "name": "24 Empty edit is 400",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/reviews/{{reviewId}}", "host": ["{{baseUrl}}"], "path": ["reviews", "{{reviewId}}"] },
+        "body": { "mode": "raw", "raw": "{}" },
+        "description": "Validation rejects an empty body before the (already deleted) id is even looked up."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('empty patch: 400', () => pm.response.to.have.status(400));"
+      ] } }]
+    },
+    {
+      "name": "25 Review unknown tool is 404",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/does-not-exist/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "does-not-exist", "reviews"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 4,\n  \"comment\": \"Reviewing a ghost tool.\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('unknown tool: 404', () => pm.response.to.have.status(404));"
+      ] } }]
+    },
+    {
+      "name": "26 List unknown tool is 404",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/does-not-exist/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "does-not-exist", "reviews"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('unknown tool list: 404', () => pm.response.to.have.status(404));"
+      ] } }]
+    },
+    {
+      "name": "27 Anonymous create is 401",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/figma/reviews", "host": ["{{baseUrl}}"], "path": ["tools", "figma", "reviews"] },
+        "body": { "mode": "raw", "raw": "{\n  \"rating\": 4,\n  \"comment\": \"No token provided.\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('anonymous: 401', () => pm.response.to.have.status(401));"
+      ] } }]
+    }
+  ]
+}

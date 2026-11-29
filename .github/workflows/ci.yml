@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quality:
+    name: Lint + client tests + build
+    runs-on: ubuntu-latest
+    env:
+      # Placeholders only — prisma.config.ts reads DIRECT_URL during the
+      # postinstall `prisma generate`. Nothing in this job touches a database.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            client/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix server
+      - run: npm ci --prefix client
+      - run: npm run lint
+      - run: npm run test:client
+      - run: npm run build:client
+
+  api-tests:
+    name: API tests (live database)
+    runs-on: ubuntu-latest
+    # Runs against the Neon database via repository secrets. When the secrets
+    # are absent (e.g. forks), the job reports a skip instead of failing.
+    # Required secrets: DATABASE_URL, DIRECT_URL, JWT_ACCESS_SECRET,
+    # JWT_REFRESH_SECRET. The database must already be seeded.
+    env:
+      NODE_ENV: test
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL }}
+      JWT_ACCESS_SECRET: ${{ secrets.JWT_ACCESS_SECRET }}
+      JWT_REFRESH_SECRET: ${{ secrets.JWT_REFRESH_SECRET }}
+    steps:
+      - name: Check database secrets
+        id: gate
+        run: |
+          if [ -n "$DATABASE_URL" ] && [ -n "$DIRECT_URL" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::DB secrets not configured — skipping API tests."
+          fi
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+      - if: steps.gate.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npm ci --prefix server
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npx prisma migrate deploy
+        working-directory: server
+      - if: steps.gate.outputs.enabled == 'true'
+        run: npm --prefix server run test

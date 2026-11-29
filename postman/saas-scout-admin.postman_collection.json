@@ -1,0 +1,601 @@
+{
+  "info": {
+    "name": "SaaS Scout — Admin & Moderation",
+    "description": "Moderation queue, approve/reject, category CRUD, user management and dashboard stats test suite. Every /admin route is guarded by authenticate + requireAdmin.\n\nHOW TO RUN\n1. Start the API: npm run dev:server (from the repo root).\n2. Import this collection into Postman.\n3. Run the requests top-to-bottom, each ONCE, in order (or use Collection Runner). Tokens, ids and slugs are captured automatically.\n\nTEST ACCOUNTS (present in the demo database)\n- demo.admin@example.com / qSCj_fMMXInQV3GE (ADMIN)\n- demo.user@example.com / qSCj_fMMXInQV3GE (USER)\n\nNOTES\n- The suite cleans up after itself: both submitted tools deleted (queue rows go with them), temp category deleted, user role restored to USER. Stats end at the seeded baseline (50 approved tools, 10 categories).\n- Red status badges on 05/06/07/11/12/16/17/21/27/28/32/37/38/39 are EXPECTED passes (403/401/409/404/400). Judge by the Test Results tab.\n- RATE LIMITS per 15 min/IP: auth 10 (suite uses 2), submissions 10 (suite uses 2). Admin endpoints are not rate-limited.\n- Access tokens live 15 minutes: if a request returns 401 'Access token expired' after a long pause, re-send 01 and 02 then continue from where you stopped ONLY if no cleanup request has run yet; otherwise finish the remaining cleanup requests first.\n- Neon free tier sleeps when idle: a 500 mentioning \"Can't reach database server\" after a pause is a cold start — just resend the request once.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{adminAccessToken}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "adminEmail", "value": "demo.admin@example.com" },
+    { "key": "adminPassword", "value": "qSCj_fMMXInQV3GE" },
+    { "key": "userEmail", "value": "demo.user@example.com" },
+    { "key": "userPassword", "value": "qSCj_fMMXInQV3GE" },
+    { "key": "adminAccessToken", "value": "" },
+    { "key": "accessToken", "value": "" },
+    { "key": "adminId", "value": "" },
+    { "key": "userId", "value": "" },
+    { "key": "baselineApproved", "value": "" },
+    { "key": "toolAId", "value": "" },
+    { "key": "toolASlug", "value": "" },
+    { "key": "subAId", "value": "" },
+    { "key": "toolBId", "value": "" },
+    { "key": "toolBSlug", "value": "" },
+    { "key": "subBId", "value": "" },
+    { "key": "devCategoryId", "value": "" },
+    { "key": "tempCategoryId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01 Login admin",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('login: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.collectionVariables.set('adminAccessToken', data.accessToken);",
+        "pm.collectionVariables.set('adminId', data.user.id);"
+      ] } }]
+    },
+    {
+      "name": "02 Login user",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('login: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.collectionVariables.set('accessToken', data.accessToken);",
+        "pm.collectionVariables.set('userId', data.user.id);"
+      ] } }]
+    },
+    {
+      "name": "03 Admin ping",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/ping", "host": ["{{baseUrl}}"], "path": ["admin", "ping"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('ping: 200', () => pm.response.to.have.status(200));",
+        "pm.test('admin identity echoed', () => pm.expect(pm.response.json().data.admin.id).to.eql(pm.collectionVariables.get('adminId')));"
+      ] } }]
+    },
+    {
+      "name": "04 Dashboard stats baseline",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/stats", "host": ["{{baseUrl}}"], "path": ["admin", "stats"] },
+        "description": "Seeded baseline: 50 approved tools, 10 categories, empty pending queue. Baseline captured for the final check."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('stats: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.collectionVariables.set('baselineApproved', data.tools.approved);",
+        "pm.test('baseline shape', () => { pm.expect(data.tools.approved).to.eql(50); pm.expect(data.categories).to.eql(10); pm.expect(data.submissions.pending).to.eql(0); pm.expect(data.topTools).to.be.an('array'); });"
+      ] } }]
+    },
+    {
+      "name": "05 Stats as user is 403",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/stats", "host": ["{{baseUrl}}"], "path": ["admin", "stats"] },
+        "description": "requireAdmin: valid token but USER role → 403."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('user role: 403', () => pm.response.to.have.status(403));"
+      ] } }]
+    },
+    {
+      "name": "06 Stats anonymous is 401",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/stats", "host": ["{{baseUrl}}"], "path": ["admin", "stats"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('no token: 401', () => pm.response.to.have.status(401));"
+      ] } }]
+    },
+    {
+      "name": "07 Queue as user is 403",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/submissions", "host": ["{{baseUrl}}"], "path": ["admin", "submissions"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('user role: 403', () => pm.response.to.have.status(403));"
+      ] } }]
+    },
+    {
+      "name": "08 User submits tool A",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools", "host": ["{{baseUrl}}"], "path": ["tools"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Approve Me Demo\",\n  \"tagline\": \"Moderation suite demo tool\",\n  \"description\": \"Temporary tool created by the moderation suite. Deleted by request 40.\",\n  \"websiteUrl\": \"https://moderation-suite.example.com\",\n  \"categorySlug\": \"developer-tools\",\n  \"tags\": [\"api\", \"testing\"],\n  \"pricingModel\": \"PAID\",\n  \"startingPrice\": 9.99,\n  \"freeTrial\": true\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('submit: 201', () => pm.response.to.have.status(201));",
+        "const tool = pm.response.json().data.tool;",
+        "pm.test('starts PENDING', () => pm.expect(tool.status).to.eql('PENDING'));",
+        "pm.collectionVariables.set('toolAId', tool.id);",
+        "pm.collectionVariables.set('toolASlug', tool.slug);"
+      ] } }]
+    },
+    {
+      "name": "09 Pending queue shows tool A",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/submissions?status=PENDING", "host": ["{{baseUrl}}"], "path": ["admin", "submissions"], "query": [{ "key": "status", "value": "PENDING" }] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('queue: 200', () => pm.response.to.have.status(200));",
+        "const row = pm.response.json().data.submissions.find(s => s.createdTool && s.createdTool.id === pm.collectionVariables.get('toolAId'));",
+        "pm.test('tool A queued as PENDING', () => { pm.expect(row).to.be.an('object'); pm.expect(row.status).to.eql('PENDING'); });",
+        "if (row) pm.collectionVariables.set('subAId', row.id);"
+      ] } }]
+    },
+    {
+      "name": "10 Submission detail A",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/submissions/{{subAId}}", "host": ["{{baseUrl}}"], "path": ["admin", "submissions", "{{subAId}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('detail: 200', () => pm.response.to.have.status(200));",
+        "const sub = pm.response.json().data.submission;",
+        "pm.test('PENDING + submitter + linked tool', () => { pm.expect(sub.status).to.eql('PENDING'); pm.expect(sub.user.id).to.eql(pm.collectionVariables.get('userId')); pm.expect(sub.createdTool.id).to.eql(pm.collectionVariables.get('toolAId')); });"
+      ] } }]
+    },
+    {
+      "name": "11 Approve as user is 403",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/submissions/{{subAId}}/approve", "host": ["{{baseUrl}}"], "path": ["admin", "submissions", "{{subAId}}", "approve"] },
+        "body": { "mode": "raw", "raw": "{}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('user role: 403', () => pm.response.to.have.status(403));"
+      ] } }]
+    },
+    {
+      "name": "12 Approve anonymous is 401",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/submissions/{{subAId}}/approve", "host": ["{{baseUrl}}"], "path": ["admin", "submissions", "{{subAId}}", "approve"] },
+        "body": { "mode": "raw", "raw": "{}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('no token: 401', () => pm.response.to.have.status(401));"
+      ] } }]
+    },
+    {
+      "name": "13 Approve tool A",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/submissions/{{subAId}}/approve", "host": ["{{baseUrl}}"], "path": ["admin", "submissions", "{{subAId}}", "approve"] },
+        "body": { "mode": "raw", "raw": "{}" },
+        "description": "One transaction flips the queue row AND the linked tool to APPROVED."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('approve: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('submission APPROVED + reviewer', () => { pm.expect(data.submission.status).to.eql('APPROVED'); pm.expect(data.submission.reviewedBy.id).to.eql(pm.collectionVariables.get('adminId')); pm.expect(data.submission.adminNote).to.eql(null); pm.expect(data.submission.reviewedAt).to.be.a('string'); });",
+        "pm.test('tool APPROVED + approvedAt', () => { pm.expect(data.tool.id).to.eql(pm.collectionVariables.get('toolAId')); pm.expect(data.tool.status).to.eql('APPROVED'); pm.expect(data.tool.approvedAt).to.be.a('string'); });"
+      ] } }]
+    },
+    {
+      "name": "14 Approved tool is public",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolASlug}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolASlug}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('public detail: 200', () => pm.response.to.have.status(200));",
+        "pm.test('status APPROVED', () => pm.expect(pm.response.json().data.tool.status).to.eql('APPROVED'));"
+      ] } }]
+    },
+    {
+      "name": "15 My-submissions shows APPROVED",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/submissions?status=APPROVED", "host": ["{{baseUrl}}"], "path": ["users", "me", "submissions"], "query": [{ "key": "status", "value": "APPROVED" }] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "pm.test('submission A visible to owner', () => pm.expect(pm.response.json().data.submissions.some(s => s.id === pm.collectionVariables.get('subAId'))).to.eql(true));"
+      ] } }]
+    },
+    {
+      "name": "16 Re-approve is 409",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/submissions/{{subAId}}/approve", "host": ["{{baseUrl}}"], "path": ["admin", "submissions", "{{subAId}}", "approve"] },
+        "body": { "mode": "raw", "raw": "{}" },
+        "description": "Only PENDING entries can be reviewed."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('already reviewed: 409', () => pm.response.to.have.status(409));"
+      ] } }]
+    },
+    {
+      "name": "17 Reject approved is 409",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/submissions/{{subAId}}/reject", "host": ["{{baseUrl}}"], "path": ["admin", "submissions", "{{subAId}}", "reject"] },
+        "body": { "mode": "raw", "raw": "{\n  \"adminNote\": \"too late\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('already reviewed: 409', () => pm.response.to.have.status(409));"
+      ] } }]
+    },
+    {
+      "name": "18 User submits tool B",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools", "host": ["{{baseUrl}}"], "path": ["tools"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Reject Me Demo\",\n  \"tagline\": \"Moderation suite demo tool\",\n  \"description\": \"Temporary tool created by the moderation suite. Deleted by request 41.\",\n  \"websiteUrl\": \"https://moderation-suite.example.com\",\n  \"categorySlug\": \"developer-tools\",\n  \"tags\": [\"api\", \"testing\"],\n  \"pricingModel\": \"PAID\",\n  \"startingPrice\": 9.99,\n  \"freeTrial\": true\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('submit: 201', () => pm.response.to.have.status(201));",
+        "const tool = pm.response.json().data.tool;",
+        "pm.collectionVariables.set('toolBId', tool.id);",
+        "pm.collectionVariables.set('toolBSlug', tool.slug);"
+      ] } }]
+    },
+    {
+      "name": "19 Pending queue shows tool B",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/submissions?status=PENDING", "host": ["{{baseUrl}}"], "path": ["admin", "submissions"], "query": [{ "key": "status", "value": "PENDING" }] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('queue: 200', () => pm.response.to.have.status(200));",
+        "const row = pm.response.json().data.submissions.find(s => s.createdTool && s.createdTool.id === pm.collectionVariables.get('toolBId'));",
+        "pm.test('tool B queued as PENDING', () => pm.expect(row).to.be.an('object'));",
+        "if (row) pm.collectionVariables.set('subBId', row.id);"
+      ] } }]
+    },
+    {
+      "name": "20 Reject tool B with note",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/submissions/{{subBId}}/reject", "host": ["{{baseUrl}}"], "path": ["admin", "submissions", "{{subBId}}", "reject"] },
+        "body": { "mode": "raw", "raw": "{\n  \"adminNote\": \"Please add a clearer description before resubmitting.\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('reject: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('submission REJECTED + note kept', () => { pm.expect(data.submission.status).to.eql('REJECTED'); pm.expect(data.submission.adminNote).to.eql('Please add a clearer description before resubmitting.'); });",
+        "pm.test('tool REJECTED + approvedAt null', () => { pm.expect(data.tool.status).to.eql('REJECTED'); pm.expect(data.tool.approvedAt).to.eql(null); });"
+      ] } }]
+    },
+    {
+      "name": "21 Rejected tool hidden from public",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolBSlug}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolBSlug}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('public: 404', () => pm.response.to.have.status(404));"
+      ] } }]
+    },
+    {
+      "name": "22 Owner can preview rejected tool",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolBSlug}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolBSlug}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('owner preview: 200', () => pm.response.to.have.status(200));",
+        "pm.test('status REJECTED', () => pm.expect(pm.response.json().data.tool.status).to.eql('REJECTED'));"
+      ] } }]
+    },
+    {
+      "name": "23 My-submissions shows rejection note",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/users/me/submissions?status=REJECTED", "host": ["{{baseUrl}}"], "path": ["users", "me", "submissions"], "query": [{ "key": "status", "value": "REJECTED" }] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "const row = pm.response.json().data.submissions.find(s => s.id === pm.collectionVariables.get('subBId'));",
+        "pm.test('note visible to submitter', () => { pm.expect(row).to.be.an('object'); pm.expect(row.adminNote).to.eql('Please add a clearer description before resubmitting.'); });"
+      ] } }]
+    },
+    {
+      "name": "24 Owner edits tool B (back to PENDING)",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/{{toolBId}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolBId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"tagline\": \"Resubmitted demo tagline\"\n}" },
+        "description": "Owner edit of a REJECTED tool resets it to PENDING and re-syncs the queue row."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('edit: 200', () => pm.response.to.have.status(200));",
+        "pm.test('tool back to PENDING', () => pm.expect(pm.response.json().data.tool.status).to.eql('PENDING'));"
+      ] } }]
+    },
+    {
+      "name": "25 Queue row re-synced",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/submissions/{{subBId}}", "host": ["{{baseUrl}}"], "path": ["admin", "submissions", "{{subBId}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('detail: 200', () => pm.response.to.have.status(200));",
+        "const sub = pm.response.json().data.submission;",
+        "pm.test('PENDING + review fields cleared', () => { pm.expect(sub.status).to.eql('PENDING'); pm.expect(sub.adminNote).to.eql(null); pm.expect(sub.reviewedBy).to.eql(null); pm.expect(sub.reviewedAt).to.eql(null); });"
+      ] } }]
+    },
+    {
+      "name": "26 Create temp category",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/categories", "host": ["{{baseUrl}}"], "path": ["admin", "categories"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Temp Moderation Category\",\n  \"description\": \"Temporary category for the moderation suite\",\n  \"sortOrder\": 99\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('create: 201', () => pm.response.to.have.status(201));",
+        "const cat = pm.response.json().data.category;",
+        "pm.test('slug generated + zero tools', () => { pm.expect(cat.slug).to.eql('temp-moderation-category'); pm.expect(cat.toolCount).to.eql(0); });",
+        "pm.collectionVariables.set('tempCategoryId', cat.id);"
+      ] } }]
+    },
+    {
+      "name": "27 Duplicate category name is 409",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/categories", "host": ["{{baseUrl}}"], "path": ["admin", "categories"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Temp Moderation Category\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('duplicate: 409', () => pm.response.to.have.status(409));"
+      ] } }]
+    },
+    {
+      "name": "28 Category name too short is 400",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/categories", "host": ["{{baseUrl}}"], "path": ["admin", "categories"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"x\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('validation: 400', () => pm.response.to.have.status(400));"
+      ] } }]
+    },
+    {
+      "name": "29 Update category description",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/categories/{{tempCategoryId}}", "host": ["{{baseUrl}}"], "path": ["admin", "categories", "{{tempCategoryId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"description\": \"Updated by the moderation suite\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('patch: 200', () => pm.response.to.have.status(200));",
+        "pm.test('description updated', () => pm.expect(pm.response.json().data.category.description).to.eql('Updated by the moderation suite'));"
+      ] } }]
+    },
+    {
+      "name": "30 Rename category (slug regenerates)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/categories/{{tempCategoryId}}", "host": ["{{baseUrl}}"], "path": ["admin", "categories", "{{tempCategoryId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"name\": \"Temp Moderation Category Renamed\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('rename: 200', () => pm.response.to.have.status(200));",
+        "pm.test('slug regenerated', () => pm.expect(pm.response.json().data.category.slug).to.eql('temp-moderation-category-renamed'));"
+      ] } }]
+    },
+    {
+      "name": "31 Admin category list",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/categories", "host": ["{{baseUrl}}"], "path": ["admin", "categories"] },
+        "description": "Admin cards count tools of ALL statuses. Captures the developer-tools id for the in-use delete guard."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('list: 200', () => pm.response.to.have.status(200));",
+        "const cats = pm.response.json().data.categories;",
+        "pm.test('11 categories (10 seeded + temp)', () => pm.expect(cats).to.have.lengthOf(11));",
+        "const dev = cats.find(c => c.slug === 'developer-tools');",
+        "pm.test('developer-tools counts all tools', () => { pm.expect(dev).to.be.an('object'); pm.expect(dev.toolCount).to.be.above(0); });",
+        "if (dev) pm.collectionVariables.set('devCategoryId', dev.id);"
+      ] } }]
+    },
+    {
+      "name": "32 Delete in-use category is 409",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/admin/categories/{{devCategoryId}}", "host": ["{{baseUrl}}"], "path": ["admin", "categories", "{{devCategoryId}}"] },
+        "description": "developer-tools still holds seeded tools — deletion refused."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('in use: 409', () => pm.response.to.have.status(409));"
+      ] } }]
+    },
+    {
+      "name": "33 User search",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/users?q=demo.user", "host": ["{{baseUrl}}"], "path": ["admin", "users"], "query": [{ "key": "q", "value": "demo.user" }] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('search: 200', () => pm.response.to.have.status(200));",
+        "const user = pm.response.json().data.users.find(u => u.id === pm.collectionVariables.get('userId'));",
+        "pm.test('found with role + activity counts', () => { pm.expect(user).to.be.an('object'); pm.expect(user.role).to.eql('USER'); pm.expect(user._count.reviews).to.be.a('number'); });",
+        "pm.test('no passwordHash leaked', () => pm.expect(pm.response.text()).to.not.include('passwordHash'));"
+      ] } }]
+    },
+    {
+      "name": "34 Promote user to ADMIN",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/users/{{userId}}", "host": ["{{baseUrl}}"], "path": ["admin", "users", "{{userId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"role\": \"ADMIN\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('promote: 200', () => pm.response.to.have.status(200));",
+        "pm.test('role ADMIN', () => pm.expect(pm.response.json().data.user.role).to.eql('ADMIN'));"
+      ] } }]
+    },
+    {
+      "name": "35 Promoted user reaches admin ping",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/ping", "host": ["{{baseUrl}}"], "path": ["admin", "ping"] },
+        "description": "authenticate loads a fresh user row per request, so the new role applies immediately — no re-login needed."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('fresh role: 200', () => pm.response.to.have.status(200));"
+      ] } }]
+    },
+    {
+      "name": "36 Demote user back to USER",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/users/{{userId}}", "host": ["{{baseUrl}}"], "path": ["admin", "users", "{{userId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"role\": \"USER\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('demote: 200', () => pm.response.to.have.status(200));",
+        "pm.test('role USER', () => pm.expect(pm.response.json().data.user.role).to.eql('USER'));"
+      ] } }]
+    },
+    {
+      "name": "37 Demoted user blocked again",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/ping", "host": ["{{baseUrl}}"], "path": ["admin", "ping"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('back to 403', () => pm.response.to.have.status(403));"
+      ] } }]
+    },
+    {
+      "name": "38 Self role change is 400",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/users/{{adminId}}", "host": ["{{baseUrl}}"], "path": ["admin", "users", "{{adminId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"role\": \"USER\"\n}" },
+        "description": "An admin cannot demote themselves and lock themselves out."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('self change: 400', () => pm.response.to.have.status(400));"
+      ] } }]
+    },
+    {
+      "name": "39 Invalid role is 400",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/admin/users/{{userId}}", "host": ["{{baseUrl}}"], "path": ["admin", "users", "{{userId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"role\": \"BOGUS\"\n}" }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('validation: 400', () => pm.response.to.have.status(400));"
+      ] } }]
+    },
+    {
+      "name": "40 Cleanup: delete tool A",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolAId}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolAId}}"] },
+        "description": "Owner delete removes the tool AND its queue row."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('delete: 200', () => pm.response.to.have.status(200));"
+      ] } }]
+    },
+    {
+      "name": "41 Cleanup: delete tool B",
+      "request": {
+        "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }] },
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolBId}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolBId}}"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('delete: 200', () => pm.response.to.have.status(200));"
+      ] } }]
+    },
+    {
+      "name": "42 Cleanup: delete temp category",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/admin/categories/{{tempCategoryId}}", "host": ["{{baseUrl}}"], "path": ["admin", "categories", "{{tempCategoryId}}"] },
+        "description": "Now unused, so deletion succeeds."
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('delete: 200', () => pm.response.to.have.status(200));"
+      ] } }]
+    },
+    {
+      "name": "43 Final stats at baseline",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/stats", "host": ["{{baseUrl}}"], "path": ["admin", "stats"] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('stats: 200', () => pm.response.to.have.status(200));",
+        "const data = pm.response.json().data;",
+        "pm.test('back to baseline', () => { pm.expect(data.tools.approved).to.eql(Number(pm.collectionVariables.get('baselineApproved'))); pm.expect(data.categories).to.eql(10); pm.expect(data.submissions.pending).to.eql(0); });"
+      ] } }]
+    },
+    {
+      "name": "44 Final role check",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/admin/users?q=demo.user", "host": ["{{baseUrl}}"], "path": ["admin", "users"], "query": [{ "key": "q", "value": "demo.user" }] }
+      },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('search: 200', () => pm.response.to.have.status(200));",
+        "const user = pm.response.json().data.users.find(u => u.id === pm.collectionVariables.get('userId'));",
+        "pm.test('role restored to USER', () => pm.expect(user.role).to.eql('USER'));"
+      ] } }]
+    }
+  ]
+}

@@ -1,0 +1,578 @@
+{
+  "info": {
+    "name": "SaaS Scout — Discovery & Search",
+    "description": "Discovery test suite for the SaaS Scout API: Postgres full-text + trigram search, combined filters, trending (views + clicks), alternatives (shared category/tags), compare.\n\nHOW TO RUN\n1. Start the API: npm run dev:server (from the repo root).\n2. Import this collection into Postman.\n3. Run the requests top-to-bottom (or use Collection Runner). Slugs/tags/counters are captured automatically into collection variables.\n\nNO LOGIN NEEDED — every discovery endpoint is public.\n\nNOTES\n- Search matches name, tagline and description (full-text), tolerates typos (trigram similarity) and partial words (substring).\n- With q, results default to sort=relevance; without q the default (newest) is unchanged. sort=relevance without q is a 400.\n- tag accepts a comma-separated list; ALL listed tags must match (AND).\n- Seeded tools have avgRating 0 until reviews land, so minRating=1 correctly returns an empty page.\n- Trending ranks by viewCount + clickCount; detail views and the click endpoint feed it.\n- RATE LIMITS: click events 60 per 15 min/IP (this suite uses 2). Restart the dev server to reset counters.\n- Neon free tier sleeps when idle: a 500 mentioning \"Can't reach database server\" after a pause is a cold start — just resend the request once.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "notionCategory", "value": "" },
+    { "key": "notionTagSlugs", "value": "" },
+    { "key": "notionTag1", "value": "" },
+    { "key": "foreignTag", "value": "" },
+    { "key": "pageOneIds", "value": "" },
+    { "key": "clickBefore", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01 Search exact (q=notion)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=notion", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "notion" }] },
+        "description": "Full-text + trigram search. Captures Notion's category and tag slugs for the filter requests below."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('search: 200', () => pm.response.to.have.status(200));",
+              "const data = pm.response.json().data;",
+              "const notion = data.tools.find(t => t.slug === 'notion');",
+              "pm.test('notion found', () => pm.expect(notion).to.be.an('object'));",
+              "pm.test('pagination meta present', () => pm.expect(data.pagination.total).to.be.at.least(1));",
+              "pm.collectionVariables.set('notionCategory', notion.category.slug);",
+              "pm.collectionVariables.set('notionTagSlugs', JSON.stringify(notion.tags.map(t => t.slug)));",
+              "pm.collectionVariables.set('notionTag1', notion.tags[0].slug);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 List tags (capture a foreign tag)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tags", "host": ["{{baseUrl}}"], "path": ["tags"] },
+        "description": "Stores one tag slug that Notion does NOT have, for the tag-AND negative test."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('tags: 200', () => pm.response.to.have.status(200));",
+              "const own = JSON.parse(pm.collectionVariables.get('notionTagSlugs') || '[]');",
+              "const foreign = pm.response.json().data.tags.find(t => !own.includes(t.slug));",
+              "pm.test('foreign tag found', () => pm.expect(foreign).to.be.an('object'));",
+              "pm.collectionVariables.set('foreignTag', foreign.slug);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Search typo (q=notionn)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=notionn", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "notionn" }] },
+        "description": "Trigram similarity tolerates the doubled letter."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('typo search: 200', () => pm.response.to.have.status(200));",
+              "pm.test('trigram still finds notion', () => pm.expect(pm.response.json().data.tools.some(t => t.slug === 'notion')).to.be.true);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Search partial (q=not)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=not", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "not" }] },
+        "description": "Substring match while the user is still typing."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('partial search: 200', () => pm.response.to.have.status(200));",
+              "pm.test('substring finds notion', () => pm.expect(pm.response.json().data.tools.some(t => t.slug === 'notion')).to.be.true);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Search relevance order (q=slack)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=slack", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "slack" }] },
+        "description": "With q and no explicit sort, relevance ranks the name match first."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('relevance search: 200', () => pm.response.to.have.status(200));",
+              "pm.test('slack ranks first', () => pm.expect(pm.response.json().data.tools[0].slug).to.eql('slack'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Search no match",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=zzzzqqqqxx", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "zzzzqqqqxx" }] },
+        "description": "No hits is an empty 200 page, never an error."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('no-match: 200', () => pm.response.to.have.status(200));",
+              "const data = pm.response.json().data;",
+              "pm.test('empty tools and zero total', () => { pm.expect(data.tools).to.have.lengthOf(0); pm.expect(data.pagination.total).to.eql(0); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Search + category filter",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=notion&category={{notionCategory}}", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "notion" }, { "key": "category", "value": "{{notionCategory}}" }] },
+        "description": "q AND category combine; Notion stays in its own category."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('q+category: 200', () => pm.response.to.have.status(200));",
+              "const tools = pm.response.json().data.tools;",
+              "pm.test('notion kept', () => pm.expect(tools.some(t => t.slug === 'notion')).to.be.true);",
+              "pm.test('every row in category', () => tools.forEach(t => pm.expect(t.category.slug).to.eql(pm.collectionVariables.get('notionCategory'))));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 Search + unknown category",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=notion&category=does-not-exist", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "notion" }, { "key": "category", "value": "does-not-exist" }] },
+        "description": "Unknown filter slugs yield an empty page (standard browse behaviour), not a 400."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('unknown category: 200', () => pm.response.to.have.status(200));",
+              "pm.test('empty page', () => pm.expect(pm.response.json().data.pagination.total).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 Search + pricing filter",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=management&pricing=FREE", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "management" }, { "key": "pricing", "value": "FREE" }] },
+        "description": "q AND pricingModel combine in the SQL search path."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('q+pricing: 200', () => pm.response.to.have.status(200));",
+              "pm.test('all rows FREE', () => pm.response.json().data.tools.forEach(t => pm.expect(t.pricingModel).to.eql('FREE')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 Search + tag AND (negative)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=notion&tag={{notionTag1}},{{foreignTag}}", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "notion" }, { "key": "tag", "value": "{{notionTag1}},{{foreignTag}}" }] },
+        "description": "Every listed tag must match; Notion lacks the foreign tag so it drops out."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('tag AND negative: 200', () => pm.response.to.have.status(200));",
+              "pm.test('notion excluded', () => pm.expect(pm.response.json().data.tools.some(t => t.slug === 'notion')).to.be.false);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 Search + own tags (positive)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=notion&tag={{notionTag1}}", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "notion" }, { "key": "tag", "value": "{{notionTag1}}" }] },
+        "description": "A tag Notion actually has keeps it in the results."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('tag positive: 200', () => pm.response.to.have.status(200));",
+              "pm.test('notion kept', () => pm.expect(pm.response.json().data.tools.some(t => t.slug === 'notion')).to.be.true);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 minRating above seed ratings",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?minRating=1", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "minRating", "value": "1" }] },
+        "description": "Seeded avgRating is 0 until reviews exist, so minRating=1 is correctly an empty page."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('minRating: 200', () => pm.response.to.have.status(200));",
+              "pm.test('empty until reviews exist', () => pm.expect(pm.response.json().data.pagination.total).to.eql(0));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 relevance without q is 400",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?sort=relevance", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "sort", "value": "relevance" }] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('relevance without q: 400', () => pm.response.to.have.status(400));",
+              "pm.test('message explains why', () => pm.expect(pm.response.json().message).to.include('q'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 Browse page 1 (regression)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?limit=5&page=1", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "limit", "value": "5" }, { "key": "page", "value": "1" }] },
+        "description": "No-q browse keeps the default behaviour: newest first, 50 seeded tools."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('browse: 200', () => pm.response.to.have.status(200));",
+              "const data = pm.response.json().data;",
+              "pm.test('5 cards, 50+ total', () => { pm.expect(data.tools).to.have.lengthOf(5); pm.expect(data.pagination.total).to.be.at.least(50); });",
+              "pm.collectionVariables.set('pageOneIds', JSON.stringify(data.tools.map(t => t.id)));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 Browse page 2 disjoint",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?limit=5&page=2", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "limit", "value": "5" }, { "key": "page", "value": "2" }] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('page 2: 200', () => pm.response.to.have.status(200));",
+              "const pageOne = JSON.parse(pm.collectionVariables.get('pageOneIds') || '[]');",
+              "pm.test('no overlap with page 1', () => pm.response.json().data.tools.forEach(t => pm.expect(pageOne).to.not.include(t.id)));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 Trending top 5",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/trending?limit=5", "host": ["{{baseUrl}}"], "path": ["tools", "trending"], "query": [{ "key": "limit", "value": "5" }] },
+        "description": "Engagement = viewCount + clickCount, descending."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('trending: 200', () => pm.response.to.have.status(200));",
+              "const tools = pm.response.json().data.tools;",
+              "pm.test('5 cards', () => pm.expect(tools).to.have.lengthOf(5));",
+              "pm.test('engagement descending', () => tools.forEach((t, i) => { if (i > 0) pm.expect(tools[i - 1].viewCount + tools[i - 1].clickCount).to.be.at.least(t.viewCount + t.clickCount); }));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 Capture Notion click counter",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools?q=notion", "host": ["{{baseUrl}}"], "path": ["tools"], "query": [{ "key": "q", "value": "notion" }] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('capture: 200', () => pm.response.to.have.status(200));",
+              "const notion = pm.response.json().data.tools.find(t => t.slug === 'notion');",
+              "pm.collectionVariables.set('clickBefore', String(notion.clickCount));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 Record outbound click",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/notion/click", "host": ["{{baseUrl}}"], "path": ["tools", "notion", "click"] },
+        "description": "Public counter for website visits; feeds trending. Rate-limited 60/15min/IP."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('click: 200', () => pm.response.to.have.status(200));",
+              "const before = Number(pm.collectionVariables.get('clickBefore'));",
+              "pm.test('counter incremented', () => pm.expect(pm.response.json().data.clickCount).to.eql(before + 1));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 Click unknown slug is 404",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tools/does-not-exist/click", "host": ["{{baseUrl}}"], "path": ["tools", "does-not-exist", "click"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('unknown click: 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 Trending reflects the click",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/trending?limit=50", "host": ["{{baseUrl}}"], "path": ["tools", "trending"], "query": [{ "key": "limit", "value": "50" }] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('trending wide: 200', () => pm.response.to.have.status(200));",
+              "const before = Number(pm.collectionVariables.get('clickBefore'));",
+              "const notion = pm.response.json().data.tools.find(t => t.slug === 'notion');",
+              "pm.test('notion carries the new click', () => pm.expect(notion.clickCount).to.eql(before + 1));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 Alternatives for Notion",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/notion/alternatives?limit=5", "host": ["{{baseUrl}}"], "path": ["tools", "notion", "alternatives"], "query": [{ "key": "limit", "value": "5" }] },
+        "description": "Score = same category (+2) + each shared tag (+1); self excluded, score descending."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('alternatives: 200', () => pm.response.to.have.status(200));",
+              "const alts = pm.response.json().data.alternatives;",
+              "pm.test('1..5 results', () => pm.expect(alts.length).to.be.within(1, 5));",
+              "pm.test('self excluded', () => alts.forEach(t => pm.expect(t.slug).to.not.eql('notion')));",
+              "pm.test('score formula holds', () => alts.forEach(t => pm.expect(t.score).to.eql((t.sameCategory ? 2 : 0) + t.sharedTagCount)));",
+              "pm.test('score descending', () => alts.forEach((t, i) => { if (i > 0) pm.expect(alts[i - 1].score).to.be.at.least(t.score); }));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 Alternatives unknown slug is 404",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/does-not-exist/alternatives", "host": ["{{baseUrl}}"], "path": ["tools", "does-not-exist", "alternatives"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('unknown alternatives: 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 Compare three tools",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/compare?slugs=notion,slack,figma", "host": ["{{baseUrl}}"], "path": ["tools", "compare"], "query": [{ "key": "slugs", "value": "notion,slack,figma" }] },
+        "description": "Side-by-side cards in requested order, with description and websiteUrl."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('compare: 200', () => pm.response.to.have.status(200));",
+              "const tools = pm.response.json().data.tools;",
+              "pm.test('order preserved', () => pm.expect(tools.map(t => t.slug)).to.eql(['notion', 'slack', 'figma']));",
+              "pm.test('detail fields present', () => tools.forEach(t => { pm.expect(t.description).to.be.a('string').and.not.empty; pm.expect(t.websiteUrl).to.be.a('string').and.not.empty; }));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24 Compare missing slug is 404",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/compare?slugs=notion,does-not-exist", "host": ["{{baseUrl}}"], "path": ["tools", "compare"], "query": [{ "key": "slugs", "value": "notion,does-not-exist" }] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('missing slug: 404', () => pm.response.to.have.status(404));",
+              "pm.test('names the missing slug', () => pm.expect(pm.response.json().message).to.include('does-not-exist'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "25 Compare single slug is 400",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/compare?slugs=notion", "host": ["{{baseUrl}}"], "path": ["tools", "compare"], "query": [{ "key": "slugs", "value": "notion" }] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('single slug: 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26 Compare five slugs is 400",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/compare?slugs=a,b,c,d,e", "host": ["{{baseUrl}}"], "path": ["tools", "compare"], "query": [{ "key": "slugs", "value": "a,b,c,d,e" }] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('five slugs: 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

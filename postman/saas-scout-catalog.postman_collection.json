@@ -1,0 +1,651 @@
+{
+  "info": {
+    "name": "SaaS Scout — Catalog",
+    "description": "Catalog core test suite for the SaaS Scout API: categories, tags, tool list (pagination + filters + sorting), tool detail by slug, submit-tool (PENDING), owner edit/delete, slug generation.\n\nHOW TO RUN\n1. Start the API: npm run dev:server (from the repo root).\n2. Import this collection into Postman.\n3. Run the requests top-to-bottom (or use Collection Runner). Tokens and tool ids/slugs are captured automatically into collection variables.\n\nTEST ACCOUNTS (present in the demo database)\n- User: demo.user@example.com / qSCj_fMMXInQV3GE\n- A second user (demo.second@example.com) is registered by request 19 for the non-owner 403 check.\n\nNOTES\n- startingPrice is a Decimal column and serializes as a STRING (e.g. \"9.99\").\n- Submitted tools land in PENDING: they are hidden from the public list and anonymous detail, but the owner can still fetch them by slug.\n- Owner edits of an APPROVED tool would send it back to PENDING for re-moderation (admins can edit without status change).\n- RATE LIMITS: register/login 10 per 15 min/IP (this suite uses 3), submissions 10 per 15 min/IP (this suite uses 2). Restart the dev server to reset counters.\n- Neon free tier sleeps when idle: a 500 mentioning \"Can't reach database server\" after a pause is a cold start — just resend the request once.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "userEmail", "value": "demo.user@example.com" },
+    { "key": "password", "value": "qSCj_fMMXInQV3GE" },
+    { "key": "otherEmail", "value": "demo.second@example.com" },
+    { "key": "otherPassword", "value": "w0gbkFcYterA-WFr" },
+    { "key": "accessToken", "value": "" },
+    { "key": "otherAccessToken", "value": "" },
+    { "key": "toolId", "value": "" },
+    { "key": "toolSlug", "value": "" },
+    { "key": "dupToolId", "value": "" },
+    { "key": "dupToolSlug", "value": "" },
+    { "key": "pageOneIds", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01 Login",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{password}}\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('login: 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('access token issued', () => pm.expect(body.data.accessToken).to.be.a('string').and.not.empty);",
+              "pm.collectionVariables.set('accessToken', body.data.accessToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 List categories",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/categories", "host": ["{{baseUrl}}"], "path": ["categories"] },
+        "description": "10 seeded categories in curated sortOrder, each with an approved-tool count."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('categories: 200', () => pm.response.to.have.status(200));",
+              "const cats = pm.response.json().data.categories;",
+              "pm.test('10 categories', () => pm.expect(cats).to.have.lengthOf(10));",
+              "pm.test('curated sortOrder', () => cats.forEach((c, i) => { if (i > 0) pm.expect(cats[i - 1].sortOrder).to.be.at.most(c.sortOrder); }));",
+              "pm.test('toolCount on every category', () => cats.forEach(c => pm.expect(c.toolCount).to.be.a('number')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Category detail by slug",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/categories/developer-tools", "host": ["{{baseUrl}}"], "path": ["categories", "developer-tools"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('category detail: 200', () => pm.response.to.have.status(200));",
+              "const cat = pm.response.json().data.category;",
+              "pm.test('Developer Tools with 7 approved tools', () => {",
+              "  pm.expect(cat.name).to.eql('Developer Tools');",
+              "  pm.expect(cat.toolCount).to.eql(7);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Category detail — unknown (404)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/categories/does-not-exist", "host": ["{{baseUrl}}"], "path": ["categories", "does-not-exist"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('unknown category: 404', () => pm.response.to.have.status(404));",
+              "pm.test('error envelope', () => pm.expect(pm.response.json().success).to.be.false);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 List tags",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tags", "host": ["{{baseUrl}}"], "path": ["tags"] },
+        "description": "30 seeded tags, alphabetically sorted, with approved-tool counts."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('tags: 200', () => pm.response.to.have.status(200));",
+              "const tags = pm.response.json().data.tags;",
+              "pm.test('30 tags', () => pm.expect(tags).to.have.lengthOf(30));",
+              "pm.test('alphabetical', () => tags.forEach((t, i) => { if (i > 0) pm.expect(tags[i - 1].name.localeCompare(t.name, 'en')).to.be.at.most(0); }));",
+              "pm.test('toolCount on every tag', () => tags.forEach(t => pm.expect(t.toolCount).to.be.a('number')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Tools list — default pagination",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools", "host": ["{{baseUrl}}"], "path": ["tools"] },
+        "description": "Defaults: page=1, limit=12, sort=newest. APPROVED tools only."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('list: 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('page 1 with 12 cards', () => {",
+              "  pm.expect(body.data.tools).to.have.lengthOf(12);",
+              "  pm.expect(body.data.pagination.page).to.eql(1);",
+              "  pm.expect(body.data.pagination.limit).to.eql(12);",
+              "});",
+              "pm.test('pagination meta consistent', () => {",
+              "  const p = body.data.pagination;",
+              "  pm.expect(p.total).to.be.at.least(50);",
+              "  pm.expect(p.totalPages).to.eql(Math.ceil(p.total / p.limit));",
+              "});",
+              "pm.test('cards carry category + tags', () => body.data.tools.forEach(t => {",
+              "  pm.expect(t.category.slug).to.be.a('string');",
+              "  pm.expect(t.tags).to.be.an('array');",
+              "}));",
+              "pm.collectionVariables.set('pageOneIds', JSON.stringify(body.data.tools.map(t => t.id)));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Tools list — filters + sort",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/tools?category=developer-tools&pricing=FREEMIUM&sort=name&limit=50",
+          "host": ["{{baseUrl}}"],
+          "path": ["tools"],
+          "query": [
+            { "key": "category", "value": "developer-tools" },
+            { "key": "pricing", "value": "FREEMIUM" },
+            { "key": "sort", "value": "name" },
+            { "key": "limit", "value": "50" }
+          ]
+        },
+        "description": "Filters AND together: category slug, tag slug, pricing (FREE/FREEMIUM/PAID), freeTrial (true/false). Sorts: newest, oldest, rating, popular, name."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('filtered list: 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('7 FREEMIUM dev tools', () => pm.expect(body.data.pagination.total).to.eql(7));",
+              "pm.test('every row matches the filters', () => body.data.tools.forEach(t => {",
+              "  pm.expect(t.category.slug).to.eql('developer-tools');",
+              "  pm.expect(t.pricingModel).to.eql('FREEMIUM');",
+              "}));",
+              "pm.test('sorted by name (Docker … Vercel)', () => {",
+              "  pm.expect(body.data.tools[0].name).to.eql('Docker');",
+              "  pm.expect(body.data.tools[body.data.tools.length - 1].name).to.eql('Vercel');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 Tools list — page 2",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/tools?page=2&limit=12",
+          "host": ["{{baseUrl}}"],
+          "path": ["tools"],
+          "query": [
+            { "key": "page", "value": "2" },
+            { "key": "limit", "value": "12" }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('page 2: 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const pageOne = JSON.parse(pm.collectionVariables.get('pageOneIds') || '[]');",
+              "pm.test('page 2 rows are disjoint from page 1', () => body.data.tools.forEach(t => pm.expect(pageOne).to.not.include(t.id)));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 Tools list — invalid query (400)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/tools?limit=999&sort=bogus",
+          "host": ["{{baseUrl}}"],
+          "path": ["tools"],
+          "query": [
+            { "key": "limit", "value": "999" },
+            { "key": "sort", "value": "bogus" }
+          ]
+        },
+        "description": "limit max is 50; sort must be one of newest/oldest/rating/popular/name."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('invalid query: 400', () => pm.response.to.have.status(400));",
+              "pm.test('validation details present', () => {",
+              "  const body = pm.response.json();",
+              "  pm.expect(body.success).to.be.false;",
+              "  pm.expect(body.details).to.be.a('string');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 Tool detail by slug",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/chatgpt", "host": ["{{baseUrl}}"], "path": ["tools", "chatgpt"] },
+        "description": "Full detail incl. description, websiteUrl, category, tags. Each public view increments viewCount."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('detail: 200', () => pm.response.to.have.status(200));",
+              "const tool = pm.response.json().data.tool;",
+              "pm.test('full detail shape', () => {",
+              "  pm.expect(tool.slug).to.eql('chatgpt');",
+              "  pm.expect(tool.description).to.be.a('string').and.not.empty;",
+              "  pm.expect(tool.websiteUrl).to.eql('https://chat.openai.com');",
+              "  pm.expect(tool.category.slug).to.eql('ai-machine-learning');",
+              "  pm.expect(tool.tags.map(t => t.slug)).to.include('ai');",
+              "  pm.expect(tool.status).to.eql('APPROVED');",
+              "  pm.expect(tool.viewCount).to.be.a('number');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 Tool detail — unknown slug (404)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/does-not-exist", "host": ["{{baseUrl}}"], "path": ["tools", "does-not-exist"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('unknown slug: 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 Submit — no token (401)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools", "host": ["{{baseUrl}}"], "path": ["tools"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Catalog Demo Tool\",\n  \"tagline\": \"A test submission for the catalog flow\",\n  \"description\": \"Submitted from this collection to verify the browse, detail and submit flow. Deleted at the end of the run.\",\n  \"websiteUrl\": \"https://catalog-demo.example.com\",\n  \"categorySlug\": \"developer-tools\",\n  \"tags\": [\"api\", \"testing\"],\n  \"pricingModel\": \"PAID\",\n  \"startingPrice\": 9.99,\n  \"freeTrial\": true\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('submit without token: 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 Submit tool (201, PENDING)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools", "host": ["{{baseUrl}}"], "path": ["tools"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Catalog Demo Tool\",\n  \"tagline\": \"A test submission for the catalog flow\",\n  \"description\": \"Submitted from this collection to verify the browse, detail and submit flow. Deleted at the end of the run.\",\n  \"websiteUrl\": \"https://catalog-demo.example.com\",\n  \"categorySlug\": \"developer-tools\",\n  \"tags\": [\"api\", \"testing\"],\n  \"pricingModel\": \"PAID\",\n  \"startingPrice\": 9.99,\n  \"freeTrial\": true\n}"
+        },
+        "description": "Uses the collection Bearer token. Creates the Tool in PENDING plus its moderation-queue Submission row. Slug is generated from the name."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('submit: 201', () => pm.response.to.have.status(201));",
+              "const tool = pm.response.json().data.tool;",
+              "pm.test('starts as PENDING', () => {",
+              "  pm.expect(tool.status).to.eql('PENDING');",
+              "  pm.expect(tool.approvedAt).to.be.null;",
+              "});",
+              "pm.test('slug generated from name', () => pm.expect(tool.slug).to.match(/^catalog-demo-tool(-\\d+)?$/));",
+              "pm.test('taxonomy wired', () => {",
+              "  pm.expect(tool.category.slug).to.eql('developer-tools');",
+              "  pm.expect(tool.tags.map(t => t.slug)).to.have.members(['api', 'testing']);",
+              "});",
+              "pm.collectionVariables.set('toolId', tool.id);",
+              "pm.collectionVariables.set('toolSlug', tool.slug);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 Submit same name — slug suffix",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools", "host": ["{{baseUrl}}"], "path": ["tools"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Catalog Demo Tool\",\n  \"tagline\": \"A test submission for the catalog flow\",\n  \"description\": \"Duplicate-name submission proving slug uniqueness handling. Deleted at the end of the run.\",\n  \"websiteUrl\": \"https://catalog-demo.example.com\",\n  \"categorySlug\": \"developer-tools\",\n  \"tags\": [\"api\", \"testing\"],\n  \"pricingModel\": \"PAID\",\n  \"startingPrice\": 9.99,\n  \"freeTrial\": true\n}"
+        },
+        "description": "Same name as request 13 → slug gets a -2 (or next free) suffix."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('duplicate submit: 201', () => pm.response.to.have.status(201));",
+              "const tool = pm.response.json().data.tool;",
+              "pm.test('slug carries a numeric suffix', () => pm.expect(tool.slug).to.match(/^catalog-demo-tool-\\d+$/));",
+              "pm.collectionVariables.set('dupToolId', tool.id);",
+              "pm.collectionVariables.set('dupToolSlug', tool.slug);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 Pending tool hidden from public list",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/tools?category=developer-tools&limit=50",
+          "host": ["{{baseUrl}}"],
+          "path": ["tools"],
+          "query": [
+            { "key": "category", "value": "developer-tools" },
+            { "key": "limit", "value": "50" }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('public list: 200', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('still 7 approved dev tools', () => pm.expect(body.data.pagination.total).to.eql(7));",
+              "pm.test('pending slug absent', () => {",
+              "  const slugs = body.data.tools.map(t => t.slug);",
+              "  pm.expect(slugs).to.not.include(pm.collectionVariables.get('toolSlug'));",
+              "  pm.expect(slugs).to.not.include(pm.collectionVariables.get('dupToolSlug'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 Pending detail — anonymous (404)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolSlug}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolSlug}}"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('pending detail anonymous: 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 Pending detail — as owner (200)",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolSlug}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolSlug}}"] },
+        "description": "optionalAuthenticate lets the owner (and admins) preview non-approved tools."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('owner preview: 200', () => pm.response.to.have.status(200));",
+              "pm.test('still PENDING', () => pm.expect(pm.response.json().data.tool.status).to.eql('PENDING'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 Owner edit — rename + tagline",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/{{toolId}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolId}}"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Catalog Demo Tool Renamed\",\n  \"tagline\": \"Edited from the catalog collection\"\n}"
+        },
+        "description": "Owner edit by id. Renaming regenerates the slug; editing an APPROVED tool would reset it to PENDING."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('owner edit: 200', () => pm.response.to.have.status(200));",
+              "const tool = pm.response.json().data.tool;",
+              "pm.test('tagline updated', () => pm.expect(tool.tagline).to.eql('Edited from the catalog collection'));",
+              "pm.test('rename regenerates slug', () => pm.expect(tool.slug).to.match(/^catalog-demo-tool-renamed(-\\d+)?$/));",
+              "pm.test('still PENDING', () => pm.expect(tool.status).to.eql('PENDING'));",
+              "pm.collectionVariables.set('toolSlug', tool.slug);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 Register second user",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/register", "host": ["{{baseUrl}}"], "path": ["auth", "register"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Demo Reviewer\",\n  \"email\": \"{{otherEmail}}\",\n  \"password\": \"{{otherPassword}}\"\n}"
+        },
+        "description": "201 on first run, 409 when the account already exists (both accepted). Used for the non-owner 403 check."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('register: 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 Login second user",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] },
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{otherEmail}}\",\n  \"password\": \"{{otherPassword}}\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('second login: 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('otherAccessToken', pm.response.json().data.accessToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 Edit as non-owner (403)",
+      "request": {
+        "auth": {
+          "type": "bearer",
+          "bearer": [{ "key": "token", "value": "{{otherAccessToken}}", "type": "string" }]
+        },
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{baseUrl}}/tools/{{toolId}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolId}}"] },
+        "body": { "mode": "raw", "raw": "{\n  \"tagline\": \"Attempted hijack by another user\"\n}" }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('non-owner edit: 403', () => pm.response.to.have.status(403));",
+              "pm.test('ownership message', () => pm.expect(pm.response.json().message).to.match(/own tools/i));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 Owner delete — duplicate tool",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/{{dupToolId}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{dupToolId}}"] },
+        "description": "Deletes the tool and its moderation-queue row."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('owner delete: 200', () => pm.response.to.have.status(200));",
+              "pm.test('success envelope', () => pm.expect(pm.response.json().success).to.be.true);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 Owner delete — edited tool",
+      "request": {
+        "method": "DELETE",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolId}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolId}}"] }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('owner delete: 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24 Deleted tool detail (404)",
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/tools/{{toolSlug}}", "host": ["{{baseUrl}}"], "path": ["tools", "{{toolSlug}}"] },
+        "description": "The renamed slug is gone after deletion — catalog is back to its seeded state."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('deleted tool: 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
