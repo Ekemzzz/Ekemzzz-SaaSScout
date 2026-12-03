@@ -24,6 +24,15 @@
   --color-ink-muted: #666b63;
   --color-ink-faint: #969990;
   --color-line: #e9e8e1;
+  /* Panels that read as solid blocks in either palette. `ink` is a text colour
+     and must flip, so the dark hero/brand blocks get their own pair. */
+  --color-inverse: #20251f;
+  --color-on-inverse: #ffffff;
+  /* Hero mockup tints, named so the dark palette can replace them. */
+  --color-surface-sunken: #eee7dc;
+  --color-surface-raised: #fbfaf7;
+  --color-gold-50: #fff5e8;
+  --color-gold-700: #9b6825;
   --spacing-gutter: 1.5rem;
   --spacing-section: 5rem;
   --radius-card: 1.1rem;
@@ -38,7 +47,7 @@
      layout width when content grows/shrinks (stops breakpoint flip-flop). */
   html { scroll-behavior: smooth; overflow-x: clip; scrollbar-gutter: stable; }
   /* break-word keeps long URLs/emails from pushing layout wider than the screen. */
-  body { @apply bg-surface-muted font-sans text-ink antialiased; overflow-wrap: anywhere; }
+  body { @apply bg-surface-muted font-sans text-ink antialiased; overflow-wrap: anywhere; transition: background-color .25s ease, color .25s ease; }
   /* Flex/grid shells must be allowed to shrink below their content's intrinsic
      width, otherwise one wide child stretches the whole page past the viewport. */
   #root, main, .page-wrap { width: 100%; min-width: 0; }
@@ -54,3 +63,57 @@
   .page-wrap { @apply mx-auto w-full max-w-7xl px-gutter; }
   .eyebrow { @apply text-xs font-bold uppercase tracking-[.18em] text-brand-700; }
 }
+
+/* ---------------------------------------------------------------------------
+   Dark palette. Every colour above is a CSS variable, so a generated utility
+   compiles to a var() reference (bg-surface -> background-color:
+   var(--color-surface)). Redeclaring the semantic ones under [data-theme="dark"]
+   therefore repaints the whole site without a single dark: class in a
+   component. html[...] outranks the bare :root that @theme emits, so the
+   override wins wherever Tailwind places the defaults.
+
+   Hues that already read on both surfaces stay put: bg-brand-600 buttons,
+   bg-accent-500 approvals, bg-red-600 rejections, the brand gradients.
+   --------------------------------------------------------------------------- */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --color-surface: #1a1e19;
+  --color-surface-muted: #121512;
+  --color-surface-sunken: #232a23;
+  --color-surface-raised: #222722;
+  --color-ink: #ecefe8;
+  --color-ink-muted: #a9b1a6;
+  --color-ink-faint: #7d8579;
+  --color-line: #2e352d;
+  --color-inverse: #262d26;
+  --color-on-inverse: #eef1ea;
+  /* Light tints become translucent brand washes, so a chip still reads on a
+     card, an inner strip or the inverted panel behind it. */
+  --color-brand-50: color-mix(in oklab, var(--color-brand-500) 18%, transparent);
+  --color-brand-100: color-mix(in oklab, var(--color-brand-500) 30%, transparent);
+  --color-brand-200: color-mix(in oklab, var(--color-brand-500) 45%, transparent);
+  --color-accent-100: color-mix(in oklab, var(--color-accent-500) 26%, transparent);
+  --color-red-50: color-mix(in oklab, var(--color-red-500) 16%, transparent);
+  --color-red-200: color-mix(in oklab, var(--color-red-500) 28%, transparent);
+  --color-red-300: color-mix(in oklab, var(--color-red-500) 40%, transparent);
+  --color-amber-50: color-mix(in oklab, var(--color-amber-500) 16%, transparent);
+  --color-amber-200: color-mix(in oklab, var(--color-amber-500) 30%, transparent);
+  /* amber-700/800 and gold-700 only ever carry text, so their tokens can flip. */
+  --color-amber-700: #f0c674;
+  --color-amber-800: #f4d189;
+  --color-gold-50: color-mix(in oklab, #d99a2b 20%, transparent);
+  --color-gold-700: #e6b568;
+  /* The light-mode shadows are nearly invisible over dark surfaces. */
+  --shadow-card: 0 2px 8px rgb(3 5 3 / .45), 0 12px 30px rgb(3 5 3 / .4);
+  --shadow-pop: 0 8px 24px rgb(3 5 3 / .6), 0 24px 50px rgb(3 5 3 / .55);
+}
+
+/* brand-600/700/800, red-700 and accent-600 serve as BOTH text and solid
+   backgrounds (hover:bg-brand-700, bg-accent-600, the gradient stops), so their
+   tokens cannot move — only these text utilities are brightened. Unlayered
+   rules outrank Tailwind's utility layer, which is what makes this reachable. */
+html[data-theme="dark"] :is(.text-brand-700, .text-brand-800, .hover\:text-brand-700:hover) { color: #ff9b70; }
+html[data-theme="dark"] .text-brand-600 { color: var(--color-brand-400); }
+html[data-theme="dark"] .text-red-700 { color: #ffa39b; }
+html[data-theme="dark"] .text-accent-600 { color: #86c9a3; }
+html[data-theme="dark"] ::selection { background: rgb(237 89 52 / .45); color: #fff4f0; }

@@ -18,6 +18,27 @@
     <meta name="theme-color" content="#ed5934" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>SaaS Scout</title>
+    <script>
+      // Runs before the first paint so a dark-mode visitor never sees the light
+      // palette flash. Mirrors the key used by src/lib/theme.js.
+      (function () {
+        var theme = "light";
+        try {
+          var stored = localStorage.getItem("saasdir.theme");
+          theme =
+            stored === "light" || stored === "dark"
+              ? stored
+              : window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+        } catch (err) {
+          /* no storage or no matchMedia support: fall back to light */
+        }
+        document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", theme === "dark" ? "#121512" : "#ed5934");
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
