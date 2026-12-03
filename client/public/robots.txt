@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://saasscout-phi.vercel.app/sitemap.xml
