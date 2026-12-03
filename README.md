@@ -125,6 +125,17 @@ Errors use the same shape with `success: false`, a `message`, and optional field
 
 Import the collections in `postman/` into Postman for a ready-made test suite covering auth, catalog, discovery, reviews, user features, admin and media uploads.
 
+## Deployment
+
+Target topology: **Vercel** (static client) + **Render** (always-on Node API) + **Neon** (PostgreSQL).
+
+1. **API on Render** — Web Service, root directory `server`, build `npm install` (postinstall generates the Prisma client), start `npm start`. Node ≥ 22.18 is required (`engines`); the generated client is imported as TypeScript via native type stripping. Env: `NODE_ENV=production`, `DATABASE_URL` (pooled), `DIRECT_URL`, fresh `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET`, `CLIENT_URL` = the exact website origin, plus optional Cloudinary/SMTP groups.
+2. **Client on Vercel** — root directory `client`, build `npm run build`, output `dist`. Env: `VITE_API_URL=https://<api-host>/api/v1`. `client/vercel.json` provides the SPA fallback so deep links survive refreshes.
+3. **After both URLs exist** — add a rewrite in `client/vercel.json` *before* the SPA catch-all pointing `/sitemap.xml` at `https://<api-host>/sitemap.xml`, and a `Sitemap: https://<website-origin>/sitemap.xml` line in `client/public/robots.txt`, so crawlers find the sitemap on the website's own domain.
+4. **GitHub Actions** — add repository secrets `DATABASE_URL`, `DIRECT_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` to activate the API-test job.
+
+Before launch: configure SMTP (otherwise reset emails are only logged), remove demo/test accounts from the database, and use production-only JWT secrets.
+
 ## Notes
 
 - Neon's free tier sleeps after ~5 minutes idle; the first request after a pause may take a few seconds while the database wakes. The server keeps its connection pool warm to minimize this.
