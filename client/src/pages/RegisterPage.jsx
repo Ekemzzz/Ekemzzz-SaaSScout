@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { getApiError } from '../lib/api';
 import { scaleIn } from '../lib/motion';
 import PasswordInput from '../components/ui/PasswordInput';
+import usePageTitle from '../lib/usePageTitle';
 
 const inputClass =
   'w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm outline-none transition-colors focus:border-brand-500 focus:ring-2 focus:ring-brand-200';
@@ -16,6 +17,8 @@ export default function RegisterPage() {
   const [form, setForm] = useState({ name: '', email: '', password: '' });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  usePageTitle('Create account');
 
   if (isAuthenticated) return <Navigate to="/dashboard" replace />;
 
