@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../../context/AuthContext';
 import { collapse } from '../../lib/motion';
+import ThemeToggle from '../ui/ThemeToggle';
 
 const NAV_LINKS = [
   { to: '/', label: 'Home', end: true },
@@ -14,7 +15,7 @@ const NAV_LINKS = [
 
 function navLinkClass({ isActive }) {
   return `rounded-full px-3.5 py-2 text-sm font-semibold transition-colors ${
-    isActive ? 'bg-ink text-white' : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+    isActive ? 'bg-inverse text-on-inverse' : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
   }`;
 }
 
@@ -79,7 +80,7 @@ export default function Navbar() {
     <header className="sticky top-0 z-40 border-b border-line/80 bg-surface/90 backdrop-blur-xl">
       <div className="page-wrap flex h-[4.5rem] items-center justify-between">
         <Link to="/" className="flex items-center gap-2" onClick={homeClick}>
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-ink font-display text-sm font-bold text-white">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-inverse font-display text-sm font-bold text-on-inverse">
             <span className="text-brand-300">s</span>d
           </span>
           <span className="font-display text-lg font-extrabold tracking-tight">SaaS<span className="text-brand-600">Scout</span></span>
@@ -93,24 +94,30 @@ export default function Navbar() {
             </NavLink>
           ))}
         </nav>
-        <div className="hidden items-center gap-2 md:flex">{authActions}</div>
+        <div className="hidden items-center gap-2 md:flex">
+          <ThemeToggle />
+          {authActions}
+        </div>
 
-        {/* Mobile toggle */}
-        <button
-          type="button"
-          className="flex h-10 w-10 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted md:hidden"
-          aria-expanded={menuOpen}
-          aria-label="Toggle navigation menu"
-          onClick={() => setMenuOpen((open) => !open)}
-        >
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-            {menuOpen ? (
-              <path d="M5 5l10 10M15 5L5 15" />
-            ) : (
-              <path d="M3 6h14M3 10h14M3 14h14" />
-            )}
-          </svg>
-        </button>
+        {/* Mobile: the theme switch stays reachable without opening the menu. */}
+        <div className="flex items-center gap-1 md:hidden">
+          <ThemeToggle />
+          <button
+            type="button"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted"
+            aria-expanded={menuOpen}
+            aria-label="Toggle navigation menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              {menuOpen ? (
+                <path d="M5 5l10 10M15 5L5 15" />
+              ) : (
+                <path d="M3 6h14M3 10h14M3 14h14" />
+              )}
+            </svg>
+          </button>
+        </div>
       </div>
 
       {/* Mobile panel */}
