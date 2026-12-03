@@ -1,8 +1,11 @@
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { fadeInUp } from '../lib/motion';
+import usePageTitle from '../lib/usePageTitle';
 
 export default function NotFoundPage() {
+  usePageTitle('Page not found');
+
   return (
     <motion.section
       variants={fadeInUp}
