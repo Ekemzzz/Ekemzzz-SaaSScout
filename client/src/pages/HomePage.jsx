@@ -88,9 +88,9 @@ export default function HomePage() {
         <motion.div variants={staggerItem} className="relative mx-auto w-full min-w-0 max-w-lg lg:ml-auto">
           {/* Halo inset must stay <= the page gutter (24px) so it never spills
               past the viewport edge on phones. */}
-          <div className="absolute -inset-4 rounded-[2.5rem] bg-[#eee7dc]" />
-          <div className="relative overflow-hidden rounded-[1.75rem] border border-[#e6e0d5] bg-white shadow-pop">
-            <div className="flex items-center gap-1.5 border-b border-line bg-[#fbfaf7] px-5 py-3">
+          <div className="absolute -inset-4 rounded-[2.5rem] bg-surface-sunken" />
+          <div className="relative overflow-hidden rounded-[1.75rem] border border-line bg-surface shadow-pop">
+            <div className="flex items-center gap-1.5 border-b border-line bg-surface-raised px-5 py-3">
               <span className="h-2.5 w-2.5 rounded-full bg-[#edaa9b]" /><span className="h-2.5 w-2.5 rounded-full bg-[#e7cb8b]" /><span className="h-2.5 w-2.5 rounded-full bg-[#a9c6a5]" />
               <span className="ml-3 text-[11px] font-medium text-ink-faint">saasscout.com / discover</span>
             </div>
@@ -109,17 +109,17 @@ export default function HomePage() {
                   </div>
                 ))}
                 {!trendPending && (trending ?? []).slice(0, 3).map((tool) => (
-                  <Link key={tool.id} to={`/tools/${tool.slug}`} className="flex items-center gap-3 py-3 transition-colors hover:bg-[#fbfaf7]">
+                  <Link key={tool.id} to={`/tools/${tool.slug}`} className="flex items-center gap-3 py-3 transition-colors hover:bg-surface-raised">
                     <ToolLogo tool={tool} />
                     <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold">{tool.name}</span><span className="mt-1 block truncate text-[11px] text-ink-muted">{tool.category?.name || tool.tagline}</span></span>
-                    <span className="shrink-0 rounded-md bg-[#fff5e8] px-2 py-1 text-[11px] font-bold text-[#9b6825]">{tool.avgRating > 0 ? `★ ${tool.avgRating}` : 'New'}</span>
+                    <span className="shrink-0 rounded-md bg-gold-50 px-2 py-1 text-[11px] font-bold text-gold-700">{tool.avgRating > 0 ? `★ ${tool.avgRating}` : 'New'}</span>
                   </Link>
                 ))}
                 {(!trending || trending.length === 0) && <Link to="/tools?sort=popular" className="block py-5 text-xs text-ink-muted transition-colors hover:text-brand-700">Explore curated picks across every category.</Link>}
               </div>
-              <div className="mt-4 flex items-center justify-between rounded-xl bg-ink px-4 py-3 text-white">
-                <span><span className="block text-xs font-bold">Found a few you like?</span><span className="mt-0.5 block text-[10px] text-white/65">Compare features side by side</span></span>
-                <Link to="/compare" className="rounded-lg bg-white px-3 py-2 text-[11px] font-bold text-ink transition-colors hover:bg-brand-50">Compare <span aria-hidden="true">&rarr;</span></Link>
+              <div className="mt-4 flex items-center justify-between rounded-xl bg-inverse px-4 py-3 text-on-inverse">
+                <span><span className="block text-xs font-bold">Found a few you like?</span><span className="mt-0.5 block text-[10px] text-on-inverse/65">Compare features side by side</span></span>
+                <Link to="/compare" className="rounded-lg bg-on-inverse px-3 py-2 text-[11px] font-bold text-inverse transition-colors hover:bg-brand-50">Compare <span aria-hidden="true">&rarr;</span></Link>
               </div>
             </div>
           </div>
@@ -182,14 +182,14 @@ export default function HomePage() {
         <motion.h2 variants={staggerItem} className="text-2xl font-bold tracking-tight sm:text-3xl">
           Built something great?
         </motion.h2>
-        <motion.p variants={staggerItem} className="mx-auto mt-3 max-w-xl text-brand-100">
+        <motion.p variants={staggerItem} className="mx-auto mt-3 max-w-xl text-white/85">
           List your tool in the directory for free. Submissions are reviewed by our team
           before going live.
         </motion.p>
         <motion.div variants={staggerItem}>
           <Link
             to="/submit"
-            className="mt-6 inline-block rounded-lg bg-white px-6 py-3 text-sm font-semibold text-brand-700 transition-colors hover:bg-brand-50"
+            className="mt-6 inline-block rounded-lg bg-on-inverse px-6 py-3 text-sm font-semibold text-[#b6331a] transition-colors hover:bg-brand-50"
           >
             Submit a tool
           </Link>
